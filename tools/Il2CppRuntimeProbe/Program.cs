@@ -243,7 +243,10 @@ for (ulong i = 0; i < assemblyCount.ToUInt64(); i++)
             {
                 parameters.Add($"{NativeString(GetParamName(method, (UIntPtr)parameterIndex))}:{NativeString(GetTypeName(GetParam(method, (UIntPtr)parameterIndex)))}");
             }
-            string native = (ns == "Beyond.XXEnc" || name == "Bundle")
+            bool nativeInteresting = ns.Contains("VFS", StringComparison.OrdinalIgnoreCase)
+                || ns.Contains("Manifest", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("Bundle", StringComparison.OrdinalIgnoreCase);
+            string native = nativeInteresting
                 ? $" native=0x{Marshal.ReadIntPtr(method).ToInt64():x}"
                 : "";
             Console.WriteLine($"  METHOD {methodName}({string.Join(", ", parameters)}) -> {NativeString(GetTypeName(GetReturnType(method)))} ptr=0x{method.ToInt64():x}{native}");

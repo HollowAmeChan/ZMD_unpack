@@ -9,12 +9,13 @@ against reproducible local evidence without touching the game installation.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import struct
 from collections import Counter
-from pathlib import Path
-from typing import Iterable
+from pathlib import Path, PurePosixPath
+from typing import Callable, Iterable
 
 
 COMMON_KEY = bytes.fromhex(
@@ -76,6 +77,271 @@ def ascii_runs(data: bytes, minimum: int = 4) -> list[str]:
     return [match.decode("ascii", "replace") for match in re.findall(rb"[ -~]{%d,}" % minimum, data)]
 
 
+class ByteReader:
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+        self.offset = 0
+
+    @property
+    def remaining(self) -> int:
+        return len(self.data) - self.offset
+
+    def read(self, size: int) -> bytes:
+        end = self.offset + size
+        if size < 0 or end > len(self.data):
+            raise ValueError(
+                f"read beyond buffer at 0x{self.offset:x}: requested {size}, "
+                f"remaining {self.remaining}"
+            )
+        value = self.data[self.offset : end]
+        self.offset = end
+        return value
+
+    def unpack(self, fmt: str) -> tuple:
+        size = struct.calcsize(fmt)
+        return struct.unpack(fmt, self.read(size))
+
+    def u8(self) -> int:
+        return self.unpack("<B")[0]
+
+    def u16(self) -> int:
+        return self.unpack("<H")[0]
+
+    def u32(self) -> int:
+        return self.unpack("<I")[0]
+
+    def i64(self) -> int:
+        return self.unpack("<q")[0]
+
+    def u64(self) -> int:
+        return self.unpack("<Q")[0]
+
+    def utf8(self) -> str:
+        size = self.u16()
+        return self.read(size).decode("utf-8")
+
+
+def parse_blc_v4(
+    plain: bytes,
+    sample_limit: int = 5,
+    file_visitor: Callable[[dict], None] | None = None,
+) -> dict:
+    """Parse the observed release-client v4 index layout.
+
+    Several v4-only fields are intentionally named ``unknown_*`` until their
+    runtime meaning is verified.  Their widths are tested by consuming every
+    chunk/file record and reporting the exact footer left over.
+    """
+    reader = ByteReader(plain)
+    version = reader.u32()
+    if version != 4:
+        raise ValueError(f"unsupported BLC version {version}; expected release v4")
+    marker = reader.read(4)
+    if marker != bytes.fromhex("5f2e5101"):
+        raise ValueError(f"unexpected v4 marker: {marker.hex(' ')}")
+    group_name = reader.utf8()
+    group_hash = reader.i64()
+    group_file_count = reader.u32()
+    group_chunks_length = reader.u64()
+    block_type = reader.u8()
+    chunk_count = reader.u32()
+    files_seen = 0
+    encrypted_files = 0
+    chunk_unknown_u32 = Counter()
+    unknown_suffix_u32 = Counter()
+    samples = []
+    chunks = []
+    parsed_chunks_length = 0
+    for chunk_index in range(chunk_count):
+        chunk_start = reader.offset
+        chunk_md5 = reader.read(16).hex().upper()
+        content_md5 = reader.read(16).hex().upper()
+        chunk_length = reader.u64()
+        parsed_chunks_length += chunk_length
+        chunk_block_type = reader.u8()
+        chunk_extra_u32 = reader.u32()
+        file_count = reader.u32()
+        chunk_unknown_u32[chunk_extra_u32] += 1
+        chunk_files = []
+        for file_index in range(file_count):
+            file_start = reader.offset
+            file_name = reader.utf8()
+            file_name_hash = reader.i64()
+            file_chunk_md5 = reader.read(16).hex().upper()
+            file_data_md5 = reader.read(16).hex().upper()
+            offset = reader.u64()
+            length = reader.u64()
+            file_block_type = reader.u8()
+            use_encrypt = reader.u8() != 0
+            iv_seed = reader.u64() if use_encrypt else None
+            suffix_u32 = reader.u32()
+            if offset + length > chunk_length:
+                raise ValueError(
+                    f"file exceeds chunk {chunk_md5}: {file_name!r}, "
+                    f"offset={offset}, length={length}, chunk_length={chunk_length}"
+                )
+            if file_chunk_md5 != chunk_md5:
+                raise ValueError(
+                    f"file/chunk MD5 mismatch at 0x{file_start:x}: "
+                    f"{file_chunk_md5} != {chunk_md5}"
+                )
+            files_seen += 1
+            encrypted_files += int(use_encrypt)
+            unknown_suffix_u32[suffix_u32] += 1
+            record = {
+                "name": file_name,
+                "name_hash": file_name_hash,
+                "chunk_md5": file_chunk_md5,
+                "data_md5": file_data_md5,
+                "offset": offset,
+                "length": length,
+                "block_type": file_block_type,
+                "use_encrypt": use_encrypt,
+                "iv_seed": iv_seed,
+                "unknown_suffix_u32": suffix_u32,
+            }
+            if file_visitor is not None:
+                file_visitor(record)
+            if len(samples) < sample_limit:
+                samples.append(record)
+            if file_index < sample_limit:
+                chunk_files.append(record)
+        chunks.append(
+            {
+                "index": chunk_index,
+                "offset": chunk_start,
+                "md5": chunk_md5,
+                "content_md5": content_md5,
+                "length": chunk_length,
+                "block_type": chunk_block_type,
+                "unknown_u32": chunk_extra_u32,
+                "file_count": file_count,
+                "file_samples": chunk_files,
+            }
+        )
+    if files_seen != group_file_count:
+        raise ValueError(
+            f"group file count mismatch: declared {group_file_count}, parsed {files_seen}"
+        )
+    if parsed_chunks_length != group_chunks_length:
+        raise ValueError(
+            f"group chunk length mismatch: declared {group_chunks_length}, "
+            f"parsed {parsed_chunks_length}"
+        )
+    footer_offset = reader.offset
+    footer = reader.read(reader.remaining)
+    if len(footer) != 14:
+        raise ValueError(f"unexpected v4 footer length: {len(footer)}")
+    return {
+        "version": version,
+        "marker": marker.hex(" "),
+        "group_name": group_name,
+        "group_hash": group_hash,
+        "group_file_count": group_file_count,
+        "group_chunks_length": group_chunks_length,
+        "block_type": block_type,
+        "chunk_count": chunk_count,
+        "files_seen": files_seen,
+        "encrypted_files": encrypted_files,
+        "chunk_unknown_u32_counts": dict(chunk_unknown_u32),
+        "unknown_suffix_u32_counts": dict(unknown_suffix_u32),
+        "file_samples": samples,
+        "chunks": chunks,
+        "footer_offset": footer_offset,
+        "footer_hex": footer.hex(" "),
+    }
+
+
+def safe_output_path(output_root: Path, virtual_name: str) -> Path:
+    normalized = virtual_name.replace("\\", "/")
+    virtual = PurePosixPath(normalized)
+    if virtual.is_absolute() or any(part in ("", ".", "..") or ":" in part for part in virtual.parts):
+        raise ValueError(f"unsafe virtual path: {virtual_name!r}")
+    root = output_root.resolve()
+    destination = root.joinpath(*virtual.parts).resolve()
+    if not destination.is_relative_to(root):
+        raise ValueError(f"virtual path escapes output root: {virtual_name!r}")
+    return destination
+
+
+def extract_group(
+    vfs: Path,
+    group_name: str,
+    output_root: Path,
+    contains: str | None,
+    max_files: int,
+    overwrite: bool,
+) -> dict:
+    group = vfs / group_name
+    blc_path = group / f"{group_name}.blc"
+    if not blc_path.is_file():
+        raise ValueError(f"BLC does not exist: {blc_path}")
+    if max_files <= 0:
+        raise ValueError("--max-files must be positive")
+    blc_data = blc_path.read_bytes()
+    if len(blc_data) < 12:
+        raise ValueError(f"short BLC header: {blc_path}")
+    vfs_proto_version = struct.unpack_from("<I", blc_data, 0)[0]
+    selected = []
+    needle = contains.casefold() if contains else None
+
+    def visitor(record: dict) -> None:
+        if len(selected) >= max_files:
+            return
+        if needle and needle not in record["name"].casefold():
+            return
+        chk_path = group / f'{record["chunk_md5"]}.chk'
+        with chk_path.open("rb") as handle:
+            handle.seek(record["offset"])
+            stored = handle.read(record["length"])
+        if len(stored) != record["length"]:
+            raise ValueError(
+                f"short CHK read for {record['name']!r}: "
+                f"expected {record['length']}, got {len(stored)}"
+            )
+        decoded = stored
+        if record["use_encrypt"]:
+            nonce = struct.pack("<IQ", vfs_proto_version, record["iv_seed"])
+            decoded = chacha20(stored, nonce)
+        stored_md5 = hashlib.md5(stored).hexdigest().upper()
+        decoded_md5 = hashlib.md5(decoded).hexdigest().upper()
+        if decoded_md5 != record["data_md5"]:
+            raise ValueError(
+                f"decoded MD5 mismatch for {record['name']!r}: "
+                f"expected {record['data_md5']}, got {decoded_md5}"
+            )
+        destination = safe_output_path(output_root, record["name"])
+        if destination.exists() and not overwrite:
+            raise FileExistsError(f"output exists; pass --overwrite: {destination}")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary = destination.with_name(destination.name + ".part")
+        temporary.write_bytes(decoded)
+        temporary.replace(destination)
+        selected.append(
+            {
+                **record,
+                "source": str(chk_path),
+                "output": str(destination),
+                "stored_md5": stored_md5,
+                "decoded_md5": decoded_md5,
+                "expected_md5_matches_stored": stored_md5 == record["data_md5"],
+                "expected_md5_matches_decoded": decoded_md5 == record["data_md5"],
+                "decoded_prefix_hex": decoded[:32].hex(" "),
+            }
+        )
+
+    index = parse_blc_v4(chacha20(blc_data[12:], blc_data[:12]), file_visitor=visitor)
+    return {
+        "group": group_name,
+        "vfs_proto_version": vfs_proto_version,
+        "filter_contains": contains,
+        "max_files": max_files,
+        "selected_count": len(selected),
+        "files": selected,
+        "index_files_seen": index["files_seen"],
+    }
+
+
 def inspect_blc(path: Path, prefix_bytes: int) -> dict:
     with path.open("rb") as handle:
         nonce = handle.read(12)
@@ -112,7 +378,9 @@ def iter_groups(vfs: Path, selected: str | None) -> Iterable[Path]:
     return groups
 
 
-def build_inventory(vfs: Path, prefix_bytes: int, selected: str | None) -> dict:
+def build_inventory(
+    vfs: Path, prefix_bytes: int, selected: str | None, parse_index: bool
+) -> dict:
     groups = []
     for group in iter_groups(vfs, selected):
         blc = sorted(group.glob("*.blc"))
@@ -123,10 +391,17 @@ def build_inventory(vfs: Path, prefix_bytes: int, selected: str | None) -> dict:
             record = inspect_chk(path, 16)
             magic_counts[record["magic4"]] += 1
             chk_records.append(record)
+        blc_records = []
+        for path in blc:
+            record = inspect_blc(path, prefix_bytes)
+            if parse_index:
+                data = path.read_bytes()
+                record["index"] = parse_blc_v4(chacha20(data[12:], data[:12]))
+            blc_records.append(record)
         groups.append(
             {
                 "group": group.name,
-                "blc": [inspect_blc(path, prefix_bytes) for path in blc],
+                "blc": blc_records,
                 "chk_count": len(chk),
                 "chk_magic_counts": dict(sorted(magic_counts.items())),
                 "chk": chk_records,
@@ -140,12 +415,28 @@ def main() -> int:
     parser.add_argument("vfs", type=Path, help="Endfield_Data/StreamingAssets/VFS")
     parser.add_argument("--group", help="only inspect one group directory")
     parser.add_argument("--prefix-bytes", type=int, default=4096)
+    parser.add_argument("--parse-index", action="store_true", help="parse the observed v4 BLC index")
     parser.add_argument("--json-out", type=Path, help="write inventory JSON outside the game directory")
+    parser.add_argument("--extract-out", type=Path, help="extract selected virtual files to this directory")
+    parser.add_argument("--path-contains", help="case-insensitive virtual-path substring filter")
+    parser.add_argument("--max-files", type=int, default=1, help="hard extraction limit (default: 1)")
+    parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args()
     vfs = args.vfs.resolve()
     if not vfs.is_dir():
         parser.error(f"VFS directory does not exist: {vfs}")
-    inventory = build_inventory(vfs, args.prefix_bytes, args.group)
+    inventory = build_inventory(vfs, args.prefix_bytes, args.group, args.parse_index)
+    if args.extract_out:
+        if not args.group:
+            parser.error("--extract-out requires --group")
+        inventory["extraction"] = extract_group(
+            vfs,
+            args.group.upper(),
+            args.extract_out,
+            args.path_contains,
+            args.max_files,
+            args.overwrite,
+        )
     encoded = json.dumps(inventory, ensure_ascii=False, indent=2)
     if args.json_out:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,3 @@
+LIBRARY EndfieldB
+EXPORTS
+    BaseEntry=EndfieldBase.#1 @1 NONAME

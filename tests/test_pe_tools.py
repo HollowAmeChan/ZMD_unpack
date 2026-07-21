@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from pe_exports import parse  # noqa: E402
+from generate_forwarder_def import render_definition  # noqa: E402
 from unity_icall_table import PeImage, locate_tables  # noqa: E402
 
 
@@ -64,6 +65,19 @@ def synthetic_pe() -> bytes:
 
 
 class PeToolTests(unittest.TestCase):
+    def test_forwarder_definition_preserves_existing_forwarders(self) -> None:
+        exports = [
+            {"name": "RealCode", "ordinal": 1, "forwarder": None},
+            {"name": "SystemForward", "ordinal": 2, "forwarder": "KERNEL32.SystemForward"},
+        ]
+        definition = render_definition(exports, "proxy", "real")
+        self.assertIn('"RealCode"=real."RealCode" @1', definition)
+        self.assertIn('"SystemForward"=KERNEL32.SystemForward @2', definition)
+
+        import_definition = render_definition(exports, "real", "real", import_only=True)
+        self.assertIn('"RealCode" @1', import_definition)
+        self.assertIn('"SystemForward" @2', import_definition)
+
     def test_export_file_offset_is_resolved_for_code_rva(self) -> None:
         with TemporaryDirectory() as directory:
             path = Path(directory) / "sample.dll"

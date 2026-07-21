@@ -9,6 +9,8 @@ under ignored `work/`.
 - `Il2CppRuntimeProbe/`: direct IL2CPP metadata and XXE1 runtime probe. Its
   `--decrypt` sample path is verified against the Python ChaCha20 implementation.
 - `../scripts/endfield_vfs.py`: VFS v4 parser/decryptor with unit tests.
+- `../scripts/list_vfs_entries.py`: index-only size/path listing for choosing a
+  small representative Bundle or animation candidate before payload extraction.
 - `../scripts/manifest_strings.py`: Brotli manifest string/path evidence tool.
 - `../scripts/pe_exports.py`: dependency-free PE export parser.
 - `../scripts/unity_icall_table.py`: relocates Unity internal-call name/function

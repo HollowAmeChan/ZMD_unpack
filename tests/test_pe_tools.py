@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from pe_exports import parse  # noqa: E402
 from generate_forwarder_def import render_definition  # noqa: E402
+from probe_inner_bundle import probe  # noqa: E402
 from unity_icall_table import PeImage, locate_tables  # noqa: E402
 
 
@@ -77,6 +78,15 @@ class PeToolTests(unittest.TestCase):
         import_definition = render_definition(exports, "real", "real", import_only=True)
         self.assertIn('"RealCode" @1', import_definition)
         self.assertIn('"SystemForward" @2', import_definition)
+
+    def test_inner_bundle_probe_reports_custom_signatures(self) -> None:
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "sample.ab"
+            path.write_bytes(b"HEAD" + b"archive:/CAB-abc123\0" + b"chr/pelica.prefab\0")
+            report = probe(path)
+            self.assertEqual(report["size"], 42)
+            self.assertEqual(report["cab_refs"], ["archive:/CAB-abc123"])
+            self.assertEqual(report["extension_refs"], ["chr/pelica.prefab"])
 
     def test_export_file_offset_is_resolved_for_code_rva(self) -> None:
         with TemporaryDirectory() as directory:

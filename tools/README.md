@@ -11,6 +11,8 @@ under ignored `work/`.
 - `../scripts/endfield_vfs.py`: VFS v4 parser/decryptor with unit tests.
 - `../scripts/list_vfs_entries.py`: index-only size/path listing for choosing a
   small representative Bundle or animation candidate before payload extraction.
+- `../scripts/probe_inner_bundle.py`: read-only signature/CAB/asset-string report
+  for the custom inner `.ab` layer.
 - `../scripts/manifest_strings.py`: Brotli manifest string/path evidence tool.
 - `../scripts/pe_exports.py`: dependency-free PE export parser.
 - `../scripts/unity_icall_table.py`: relocates Unity internal-call name/function

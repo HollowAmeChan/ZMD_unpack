@@ -1,0 +1,76 @@
+# 原始游戏安装和同步盘位于仓库外；只在 目录.md 中记录路径，不复制进仓库。
+
+# 本项目的提取工作区和输出。原始/解密资源通常数十 GiB，禁止提交。
+work/
+output/
+exports/
+extracted/
+decrypted/
+samples/
+captures/
+*.blc
+*.chk
+*.bundle
+*.unity3d
+*.assets
+*.resource
+*.resS
+*.webp
+*.mp4
+*.wav
+*.ogg
+*.png
+*.jpg
+*.jpeg
+*.fbx
+*.glb
+*.gltf
+
+# Unity 生成目录
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Bb]uild/
+[Bb]uilds/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+[Mm]emoryCaptures/
+
+# Python / .NET / native build产物
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+bin/
+obj/
+out/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+*.pdb
+*.ilk
+*.dll
+*.exe
+
+# 编辑器、系统和临时文件
+.vs/
+.vscode/
+*.swp
+*.swo
+*.tmp
+*.temp
+*.bak
+Thumbs.db
+.DS_Store
+
+# 本机密钥、日志和探针结果；公开资料与脱敏摘要应写入 Markdown
+*.key
+*.secret
+*.log
+*.dump
+*.trace
+*.jsonl
+.env
+.env.*

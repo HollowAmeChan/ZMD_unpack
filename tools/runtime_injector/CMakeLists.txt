@@ -1,0 +1,9 @@
+cmake_minimum_required(VERSION 3.24)
+project(EndfieldRuntimeInjector LANGUAGES CXX)
+
+add_executable(endfield_injector injector.cpp)
+add_library(EndfieldProbe SHARED probe.cpp)
+target_compile_features(endfield_injector PRIVATE cxx_std_20)
+target_compile_features(EndfieldProbe PRIVATE cxx_std_20)
+target_compile_definitions(endfield_injector PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_definitions(EndfieldProbe PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)

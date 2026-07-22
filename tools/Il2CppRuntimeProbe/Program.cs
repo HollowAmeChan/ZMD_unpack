@@ -107,6 +107,20 @@ static string ManagedString(IntPtr pointer)
     return length is < 0 or > 1_000_000 ? $"<bad-string length={length}>" : Marshal.PtrToStringUni(pointer + 0x14, length) ?? "<null>";
 }
 
+static string NativeMethodPointer(IntPtr method)
+{
+    // Newer IL2CPP MethodInfo layouts place the native entry point after
+    // auxiliary metadata. Prefer a slot that falls inside GameAssembly.
+    long baseAddress = GetModuleHandle(gameAssembly).ToInt64();
+    for (int offset = 0; offset <= 0x80; offset += IntPtr.Size)
+    {
+        long candidate = Marshal.ReadIntPtr(method, offset).ToInt64();
+        if (candidate >= baseAddress && candidate - baseAddress < 0x20000000)
+            return $" native=0x{candidate:x} rva=0x{candidate - baseAddress:x} slot=0x{offset:x}";
+    }
+    return " native=<unresolved>";
+}
+
 if (args.Length < 1)
 {
     Console.Error.WriteLine("usage: probe <game-root>");
@@ -246,9 +260,7 @@ for (ulong i = 0; i < assemblyCount.ToUInt64(); i++)
             bool nativeInteresting = ns.Contains("VFS", StringComparison.OrdinalIgnoreCase)
                 || ns.Contains("Manifest", StringComparison.OrdinalIgnoreCase)
                 || name.Contains("Bundle", StringComparison.OrdinalIgnoreCase);
-            string native = nativeInteresting
-                ? $" native=0x{Marshal.ReadIntPtr(method).ToInt64():x}"
-                : "";
+            string native = nativeInteresting ? NativeMethodPointer(method) : "";
             Console.WriteLine($"  METHOD {methodName}({string.Join(", ", parameters)}) -> {NativeString(GetTypeName(GetReturnType(method)))} ptr=0x{method.ToInt64():x}{native}");
         }
     }

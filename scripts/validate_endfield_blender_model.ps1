@@ -15,8 +15,16 @@ if (-not (Test-Path -LiteralPath $BlenderPath)) {
 }
 $validator = Join-Path $repoRoot 'validation\BlenderModelValidator\validate_endfield_model.py'
 $fbx = (Resolve-Path -LiteralPath $FbxPath).Path
-$report = [IO.Path]::GetFullPath((Join-Path (Get-Location) $ReportPath))
-$blend = [IO.Path]::GetFullPath((Join-Path (Get-Location) $BlendOutput))
+$report = if ([IO.Path]::IsPathRooted($ReportPath)) {
+    [IO.Path]::GetFullPath($ReportPath)
+} else {
+    [IO.Path]::GetFullPath((Join-Path (Get-Location) $ReportPath))
+}
+$blend = if ([IO.Path]::IsPathRooted($BlendOutput)) {
+    [IO.Path]::GetFullPath($BlendOutput)
+} else {
+    [IO.Path]::GetFullPath((Join-Path (Get-Location) $BlendOutput))
+}
 $stdoutLog = [IO.Path]::ChangeExtension($report, '.blender.log')
 $stderrLog = [IO.Path]::ChangeExtension($report, '.blender.stderr.log')
 New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($report)) | Out-Null
@@ -69,6 +77,11 @@ if ($MaterialsReportPath) {
          $result.material_integration.file_image_count -le 0 -or
          $result.material_integration.unexpected_node_types.Count -ne 0)) {
         throw "Blender material integration is not Base Color only. See $report"
+    }
+    if ($result.material_slot_count -le 0 -or
+        $result.unassigned_material_slot_count -ne 0 -or
+        $result.material_integration.configured_material_count -ne $result.material_count) {
+        throw "Blender material slots are not fully assigned to the audited material set. See $report"
     }
 }
 Write-Host "Validated Blender FBX import; meshes=$($result.mesh_object_count) vertices=$($result.vertex_count) report=$report blend=$blend"

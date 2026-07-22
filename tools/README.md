@@ -64,6 +64,10 @@
   `material_properties.json`。后者保留 Unity `m_TexEnvs` 原始槽名、纹理 PPtr/解析路径、scale/offset、全部
   int/float/color、Shader PPtr、HGRP Shader 名称/属性契约和 metadata-only 尾段状态；主报告另行统计
   Material -> Texture/Shader 的深层引用解析状态及完整/metadata-only Shader 数。
+- `../scripts/extract_endfield_model_materialized.ps1`：模型与贴图的正式交付入口。依次调用低层模型导出器和 Blender 5.1
+  材质接入器，把 FBX、全部 PNG、`material_properties.json`、贴好 Base Color 的最终 `.blend`、验证报告和统一
+  `endfield-model-materialized-flow-v1` 报告放在同一输出目录。流程要求每个实际 FBX 材质都命中审计定义、所有材质槽均已
+  分配、所有已选底图文件存在，并重新打开保存后的 `.blend` 核对材质数和图片节点使用点，避免把内存中接线误报为最终产物。
 - `../validation/EndfieldAnimationValidator/` 与 `../scripts/validate_endfield_unity_import.ps1`：用真实 Unity Editor
   批处理导入代表性 `.anim`，枚举组件级绑定和全部 key，审计未知路径与非有限值；样本、Library、Packages 和日志不提交。
 - `../validation/BlenderAnimationValidator/validate_endfield_animations.py` 与

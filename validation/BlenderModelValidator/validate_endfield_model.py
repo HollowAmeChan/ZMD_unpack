@@ -274,8 +274,18 @@ def main():
     if not all(math.isfinite(value) for value in bounds):
         raise RuntimeError("FBX import produced non-finite mesh bounds")
     mesh_reports = []
+    material_slot_count = 0
+    unassigned_material_slot_count = 0
+    material_names = set()
     for obj in meshes:
         shape_keys = obj.data.shape_keys.key_blocks if obj.data.shape_keys else []
+        material_slot_count += len(obj.material_slots)
+        unassigned_material_slot_count += sum(
+            slot.material is None for slot in obj.material_slots
+        )
+        material_names.update(
+            slot.material.name for slot in obj.material_slots if slot.material
+        )
         mesh_reports.append(
             {
                 "object": obj.name,
@@ -319,6 +329,9 @@ def main():
             for obj in meshes
         ),
         "material_count": len(bpy.data.materials),
+        "material_names": sorted(material_names, key=str.casefold),
+        "material_slot_count": material_slot_count,
+        "unassigned_material_slot_count": unassigned_material_slot_count,
         "image_datablock_count": len(images),
         "file_image_count": len(file_images),
         "images": [

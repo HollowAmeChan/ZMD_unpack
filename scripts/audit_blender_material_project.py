@@ -320,6 +320,7 @@ def main():
     ir_manifest = export_hogltf_ir(bpy, args)
     scenes = []
     for scene in bpy.data.scenes:
+        compositor_tree = getattr(scene, "node_tree", None)
         scenes.append(
             {
                 "name": scene.name,
@@ -331,8 +332,8 @@ def main():
                 "gamma": scene.view_settings.gamma,
                 "use_nodes": scene.use_nodes,
                 "compositor": (
-                    describe_node_tree(scene.node_tree)
-                    if scene.use_nodes and scene.node_tree
+                    describe_node_tree(compositor_tree)
+                    if scene.use_nodes and compositor_tree
                     else None
                 ),
                 "world": scene.world.name if scene.world else None,

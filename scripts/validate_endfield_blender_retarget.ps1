@@ -20,8 +20,16 @@ $validator = Join-Path $repoRoot 'validation\BlenderAnimationValidator\validate_
 $importer = (Resolve-Path -LiteralPath $ImporterRoot).Path
 $fbx = (Resolve-Path -LiteralPath $FbxPath).Path
 $animation = (Resolve-Path -LiteralPath $AnimationPath).Path
-$report = [IO.Path]::GetFullPath((Join-Path (Get-Location) $ReportPath))
-$blend = [IO.Path]::GetFullPath((Join-Path (Get-Location) $BlendOutput))
+$report = if ([IO.Path]::IsPathRooted($ReportPath)) {
+    [IO.Path]::GetFullPath($ReportPath)
+} else {
+    [IO.Path]::GetFullPath((Join-Path (Get-Location) $ReportPath))
+}
+$blend = if ([IO.Path]::IsPathRooted($BlendOutput)) {
+    [IO.Path]::GetFullPath($BlendOutput)
+} else {
+    [IO.Path]::GetFullPath((Join-Path (Get-Location) $BlendOutput))
+}
 $stdoutLog = [IO.Path]::ChangeExtension($report, '.blender.log')
 $stderrLog = [IO.Path]::ChangeExtension($report, '.blender.stderr.log')
 New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($report)) | Out-Null

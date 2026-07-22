@@ -45,6 +45,9 @@
   Motion/Root/左右脚 humanoid 通道，7/21 轨按 raw-only sidecar 保存。
 - `../validation/EndfieldAnimationValidator/` 与 `../scripts/validate_endfield_unity_import.ps1`：用真实 Unity Editor
   批处理导入代表性 `.anim`，枚举组件级绑定和全部 key，审计未知路径与非有限值；样本、Library、Packages 和日志不提交。
+- `../validation/BlenderAnimationValidator/validate_endfield_animations.py` 与
+  `../scripts/validate_endfield_blender_import.ps1`：在 Blender 5.1 内直接调用 RuriRipperImporter 的磁盘 `.anim`
+  快路径，核对通道/key 数及数值有限性；不加载 Avatar 时只证明曲线数据面，不冒充最终 humanoid 重定向结果。
 - `../scripts/inventory_unity_animations.py`：从已有 Unity 工程或样本目录读取 `.anim` 的 `m_Name`，生成去重、重复名和
   来源路径清单。
 - `../scripts/map_character_animation_bundles.py`：把角色字符串命中报告与旧样本动画名对照，按 UnityFS 共享前缀后的

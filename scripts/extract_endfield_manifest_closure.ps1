@@ -57,12 +57,13 @@ $decompressed = Join-Path $resolvedWork 'manifest.decompressed.bin'
 $queryReport = Join-Path $resolvedWork 'bundle_dependencies.json'
 $pathList = Join-Path $resolvedWork 'bundle_paths.txt'
 $manifestProject = Join-Path $repoRoot 'tools\ManifestProbe\ManifestProbe.csproj'
-if (-not $NoBuild) {
+$packagedTool = Join-Path $repoRoot 'runtime\tools\ManifestProbe\ManifestProbe.exe'
+if (-not (Test-Path -LiteralPath $packagedTool) -and -not $NoBuild) {
     dotnet build $manifestProject -c Release --no-restore
     if ($LASTEXITCODE -ne 0) { throw "ManifestProbe build failed with exit code $LASTEXITCODE" }
 }
 $manifestTool = Join-Path $repoRoot 'tools\ManifestProbe\bin\Release\net10.0\ManifestProbe.dll'
-if (-not (Test-Path -LiteralPath $manifestTool)) {
+if (-not (Test-Path -LiteralPath $packagedTool) -and -not (Test-Path -LiteralPath $manifestTool)) {
     throw "ManifestProbe was not produced: $manifestTool"
 }
 
@@ -71,7 +72,7 @@ foreach ($stale in @($decompressed, $queryReport, $pathList)) {
         Remove-Item -LiteralPath $stale -Force
     }
 }
-dotnet $manifestTool $resolvedManifest $decompressed
+if (Test-Path -LiteralPath $packagedTool) { & $packagedTool $resolvedManifest $decompressed } else { dotnet $manifestTool $resolvedManifest $decompressed }
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $decompressed)) {
     throw "Manifest decompression failed with exit code $LASTEXITCODE"
 }

@@ -127,6 +127,10 @@ $workspaceProfile = Join-Path $output 'source\character_profile.json'
 Copy-Item -LiteralPath $profileFile -Destination $workspaceProfile -Force
 
 if (-not $PythonPath) {
+    $bundledPython = Join-Path $repoRoot 'runtime\python\python.exe'
+    if (Test-Path -LiteralPath $bundledPython) { $PythonPath = $bundledPython }
+}
+if (-not $PythonPath) {
     $launcher = Get-Command py -ErrorAction SilentlyContinue
     if ($launcher) {
         $PythonPath = & $launcher.Source -3 -c 'import sys; print(sys.executable)'
@@ -701,6 +705,9 @@ $workspace = [ordered]@{
         compatibility_report = Get-WorkspaceRelative $compatibilityReport
         materialized_action = $selectedAction
         action_mode = 'on-demand'
+        working_directory = 'blender'
+        body_working_blend = 'blender/body.blend'
+        working_blends_created_on_first_open = $true
     }
     animation_support = [ordered]@{
         state = 'partial'
@@ -764,6 +771,7 @@ $manifestLines = @(
     "- Excluded EffectAnimation clips: $($animationExport.excluded_clip_count)",
     "- Character-scoped unresolved runtime references: $(if ($animationGraph) { $animationGraph.character_unresolved_reference_count } else { 'not audited' })",
     "- Blender actions: on-demand; no batch ``.blend`` generation",
+    "- Blender working copy: ``blender/body.blend`` (created on first open; preserved by Resume)",
     '',
     '## Known limitations',
     ''

@@ -14,6 +14,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $project = Join-Path $repoRoot 'tools\EndfieldRootMotionAudit\EndfieldRootMotionAudit.csproj'
+$packagedTool = Join-Path $repoRoot 'runtime\tools\EndfieldRootMotionAudit\EndfieldRootMotionAudit.exe'
 $nugetConfig = Join-Path $repoRoot 'tools\EndfieldRootMotionAudit\NuGet.Config'
 $assets = Join-Path $repoRoot 'tools\EndfieldRootMotionAudit\obj\project.assets.json'
 $dotnetAppData = Join-Path $repoRoot 'work\dotnet-appdata'
@@ -30,7 +31,7 @@ $report = if ([IO.Path]::IsPathRooted($ReportPath)) {
 } else {
     [IO.Path]::GetFullPath((Join-Path (Get-Location) $ReportPath))
 }
-if (-not (Test-Path -LiteralPath $assets)) {
+if (-not (Test-Path -LiteralPath $packagedTool) -and -not (Test-Path -LiteralPath $assets)) {
     dotnet restore $project --configfile $nugetConfig
     if ($LASTEXITCODE -ne 0) { throw "Root motion audit restore failed with exit code $LASTEXITCODE" }
 }
@@ -43,5 +44,5 @@ if ($AdditionalBundlePath) {
 if ($ClipExcludeRegex) {
     $arguments += @('--clip-exclude-regex', $ClipExcludeRegex)
 }
-dotnet run --project $project -c Release --no-restore -- @arguments
+if (Test-Path -LiteralPath $packagedTool) { & $packagedTool @arguments } else { dotnet run --project $project -c Release --no-restore -- @arguments }
 if ($LASTEXITCODE -ne 0) { throw "Root motion audit failed with exit code $LASTEXITCODE" }

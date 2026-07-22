@@ -23,11 +23,13 @@ param(
 $ErrorActionPreference = 'Stop'
 $repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $project = Join-Path $repoRoot 'tools\EndfieldModelExporter\EndfieldModelExporter.csproj'
+$packagedTool = Join-Path $repoRoot 'runtime\tools\EndfieldModelExporter\EndfieldModelExporter.exe'
 $sourceRoot = Join-Path $repoRoot 'work\upstream\AnimeStudio-EIHR\AnimeStudio-1fbe5a570976d1f05db514993b4e1697e43cfa5d'
 $animeProject = Join-Path $sourceRoot 'AnimeStudio\AnimeStudio.csproj'
 $nativeFbx = Join-Path $sourceRoot 'AnimeStudio.Libraries\runtimes\win-x64\native\AnimeStudio.FBXNative.dll'
 
 foreach ($required in @($animeProject, $nativeFbx)) {
+    if (Test-Path -LiteralPath $packagedTool) { break }
     if (-not (Test-Path -LiteralPath $required)) {
         throw "Missing locked AnimeStudio dependency: $required. Run scripts\prepare_animestudio_endfield.ps1 first."
     }
@@ -38,7 +40,7 @@ if (-not $ReportPath) {
     $ReportPath = Join-Path $OutputPath 'model_export_report.json'
 }
 
-if (-not $NoBuild) {
+if (-not (Test-Path -LiteralPath $packagedTool) -and -not $NoBuild) {
     dotnet build $project -c Release
     if ($LASTEXITCODE -ne 0) { throw "EndfieldModelExporter build failed with exit code $LASTEXITCODE" }
 }
@@ -64,5 +66,5 @@ if ($PSBoundParameters.ContainsKey('PathId')) {
     $arguments += @('--path-id', $PathId.ToString([System.Globalization.CultureInfo]::InvariantCulture))
 }
 
-dotnet @arguments
+if (Test-Path -LiteralPath $packagedTool) { & $packagedTool @($arguments | Select-Object -Skip 1) } else { dotnet @arguments }
 if ($LASTEXITCODE -ne 0) { throw "Endfield model export failed with exit code $LASTEXITCODE" }

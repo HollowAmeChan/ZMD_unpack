@@ -46,6 +46,8 @@ def main():
         registered = {
             "scene_property": hasattr(bpy.types.Scene, "endfield_workspace"),
             "load_workspace_operator": hasattr(bpy.ops.endfield, "load_character_workspace"),
+            "browse_workspace_operator": hasattr(bpy.ops.endfield, "browse_character_workspace"),
+            "reopen_recent_operator": hasattr(bpy.ops.endfield, "reopen_recent_workspace"),
             "open_model_operator": hasattr(bpy.ops.endfield, "open_materialized_model"),
             "open_target_operator": hasattr(bpy.ops.endfield, "open_animation_target"),
             "load_animation_operator": hasattr(bpy.ops.endfield, "load_selected_animation"),

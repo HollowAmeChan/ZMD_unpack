@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -189,6 +190,42 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
                 result.animations[0].unresolved_features,
                 ("ik_control_rig", "lookat_solver"),
             )
+
+    def test_creates_edit_safe_working_blends_without_overwriting_user_changes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            workspace_path = self.make_workspace(root)
+            workspace = MODULE.load_workspace(workspace_path)
+
+            body = MODULE.ensure_working_blend(workspace)
+            attachment = MODULE.ensure_working_blend(workspace, "widget")
+            self.assertEqual(body.relative_to(root).as_posix(), "blender/body.blend")
+            self.assertEqual(
+                attachment.relative_to(root).as_posix(),
+                "blender/attachment_widget.blend",
+            )
+            body.write_text("user edit", encoding="utf-8")
+
+            self.assertEqual(MODULE.ensure_working_blend(workspace), body)
+            self.assertEqual(body.read_text(encoding="utf-8"), "user edit")
+
+    def test_finds_importer_from_session_environment(self):
+        with tempfile.TemporaryDirectory() as temp:
+            importer = Path(temp) / "RuriRipperImporter"
+            importer.mkdir()
+            (importer / "__init__.py").write_text("", encoding="utf-8")
+            previous = os.environ.get("ENDFIELD_RURI_IMPORTER")
+            os.environ["ENDFIELD_RURI_IMPORTER"] = str(importer)
+            try:
+                self.assertEqual(
+                    MODULE.find_importer_root(Path(temp) / "external-workspace"),
+                    importer.resolve(),
+                )
+            finally:
+                if previous is None:
+                    os.environ.pop("ENDFIELD_RURI_IMPORTER", None)
+                else:
+                    os.environ["ENDFIELD_RURI_IMPORTER"] = previous
 
     def test_legacy_effect_exports_are_hidden_from_character_actions(self):
         with tempfile.TemporaryDirectory() as temp:

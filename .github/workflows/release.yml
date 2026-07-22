@@ -1,0 +1,54 @@
+name: Endfield release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.x'
+      - name: Prepare locked dependencies
+        shell: pwsh
+        run: |
+          ./scripts/prepare_animestudio_endfield.ps1
+          ./scripts/prepare_endfield_blender_importer.ps1
+      - name: Run tests
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tests
+          git diff --check
+      - name: Build extractor package
+        shell: pwsh
+        run: ./scripts/build_endfield_extractor_release.ps1 -PythonRuntimeRoot $env:pythonLocation
+      - name: Build Blender package
+        shell: pwsh
+        run: ./scripts/package_endfield_blender_addon.ps1
+      - name: Audit release packages
+        shell: pwsh
+        run: |
+          ./scripts/audit_endfield_release.ps1 -ArchivePath ./dist/endfield-extractor-editor.zip
+          ./scripts/audit_endfield_release.ps1 -ArchivePath ./dist/endfield-character-workspace.zip
+          Get-ChildItem ./dist/*.zip | Get-FileHash -Algorithm SHA256 | ConvertTo-Csv -NoTypeInformation | Set-Content ./dist/SHA256SUMS.txt
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: endfield-release
+          path: dist/*
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME dist/endfield-extractor-editor.zip dist/endfield-character-workspace.zip dist/SHA256SUMS.txt --generate-notes

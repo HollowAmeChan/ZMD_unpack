@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
+import shutil
 
 
 class WorkspaceError(RuntimeError):
@@ -313,12 +315,47 @@ def load_workspace(path: str | Path) -> CharacterWorkspace:
     )
 
 
+def ensure_working_blend(workspace: CharacterWorkspace, target_id: str = "body") -> Path:
+    if target_id == "body":
+        source = workspace.model_blend
+        name = "body.blend"
+    else:
+        attachment = next(
+            (item for item in workspace.attachments if item.id == target_id), None
+        )
+        if attachment is None:
+            raise WorkspaceError(f"Unknown animation target: {target_id}")
+        if Path(target_id).name != target_id or any(
+            value in target_id for value in ("/", "\\")
+        ):
+            raise WorkspaceError(f"Unsafe attachment id: {target_id}")
+        source = attachment.blend
+        name = f"attachment_{target_id}.blend"
+    directory = workspace.root / "blender"
+    output = directory / name
+    if output.is_file():
+        return output
+    directory.mkdir(parents=True, exist_ok=True)
+    temporary = output.with_suffix(".blend.tmp")
+    shutil.copy2(source, temporary)
+    os.replace(temporary, output)
+    return output
+
+
 def find_importer_root(workspace_root: Path, configured: str = "") -> Path:
     if configured:
         candidate = Path(configured).expanduser().resolve()
         if (candidate / "__init__.py").is_file():
             return candidate
         raise WorkspaceError(f"RuriRipperImporter path is invalid: {candidate}")
+    environment = os.environ.get("ENDFIELD_RURI_IMPORTER", "")
+    if environment:
+        candidate = Path(environment).expanduser().resolve()
+        if (candidate / "__init__.py").is_file():
+            return candidate
+    bundled = Path(__file__).resolve().parent / "_vendor" / "RuriRipperImporter"
+    if (bundled / "__init__.py").is_file():
+        return bundled
     for directory in (workspace_root, *workspace_root.parents):
         candidate = directory / "work" / "upstream" / "RuriRipperImporter"
         if (candidate / "__init__.py").is_file():

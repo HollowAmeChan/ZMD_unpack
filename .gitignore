@@ -3,6 +3,7 @@
 # 本项目的提取工作区和输出。原始/解密资源通常数十 GiB，禁止提交。
 work/
 output/
+dist/
 exports/
 extracted/
 decrypted/

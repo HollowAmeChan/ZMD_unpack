@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Endfield Character Workspace",
     "author": "Local research workflow",
-    "version": (0, 5, 0),
+    "version": (0, 6, 0),
     "blender": (4, 4, 0),
     "location": "View3D > Sidebar > Endfield",
     "description": "Open one extracted character and load animations on demand",
@@ -14,10 +14,12 @@ import sys
 import bpy
 from bpy.props import BoolProperty, EnumProperty, PointerProperty, StringProperty
 from bpy.types import AddonPreferences, Operator, Panel, PropertyGroup
+from bpy_extras.io_utils import ImportHelper
 
 from .workspace import (
     ANIMATION_CATEGORY_LABELS,
     WorkspaceError,
+    ensure_working_blend,
     find_importer_root,
     load_avatar_sidecar,
     load_workspace,
@@ -93,9 +95,73 @@ class EndfieldWorkspaceProperties(PropertyGroup):
 class EndfieldWorkspacePreferences(AddonPreferences):
     bl_idname = __package__
     importer_root: StringProperty(name="RuriRipperImporter", subtype="DIR_PATH")
+    recent_workspace: StringProperty(name="Recent Workspace", subtype="FILE_PATH")
 
     def draw(self, _context):
         self.layout.prop(self, "importer_root")
+        self.layout.prop(self, "recent_workspace")
+
+
+def _preferences(context):
+    entry = context.preferences.addons.get(__package__)
+    return entry.preferences if entry else None
+
+
+def _open_workspace(context, workspace_path):
+    workspace = load_workspace(workspace_path)
+    preferences = _preferences(context)
+    if preferences is not None:
+        preferences.recent_workspace = str(workspace.workspace_json)
+    bpy.ops.wm.open_mainfile(filepath=str(ensure_working_blend(workspace)))
+    state = bpy.context.scene.endfield_workspace
+    state.workspace_path = str(workspace.workspace_json)
+    state.status = (
+        f"Opened {workspace.display_name}: {len(workspace.animations)} character actions"
+    )
+    return workspace
+
+
+class ENDFIELD_OT_BrowseWorkspace(Operator, ImportHelper):
+    bl_idname = "endfield.browse_character_workspace"
+    bl_label = "Open Workspace"
+    bl_description = "Select workspace.json and open its editable character model"
+
+    filename_ext = ".json"
+    filter_glob: StringProperty(default="*.json", options={"HIDDEN"})
+
+    def execute(self, context):
+        try:
+            workspace = _open_workspace(context, self.filepath)
+        except WorkspaceError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Opened {workspace.display_name} workspace")
+        return {"FINISHED"}
+
+
+class ENDFIELD_OT_ReopenRecentWorkspace(Operator):
+    bl_idname = "endfield.reopen_recent_workspace"
+    bl_label = "Reopen Recent"
+    bl_description = "Open the most recently used Endfield character workspace"
+
+    @classmethod
+    def poll(cls, context):
+        preferences = _preferences(context)
+        return bool(
+            preferences
+            and preferences.recent_workspace
+            and Path(preferences.recent_workspace).is_file()
+        )
+
+    def execute(self, context):
+        preferences = _preferences(context)
+        try:
+            workspace = _open_workspace(context, preferences.recent_workspace)
+        except WorkspaceError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"Opened {workspace.display_name} workspace")
+        return {"FINISHED"}
 
 
 class ENDFIELD_OT_LoadWorkspace(Operator):
@@ -130,14 +196,10 @@ class ENDFIELD_OT_OpenMaterializedModel(Operator):
     def execute(self, context):
         workspace_path = context.scene.endfield_workspace.workspace_path
         try:
-            workspace = load_workspace(workspace_path)
+            _open_workspace(context, workspace_path)
         except WorkspaceError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
-        bpy.ops.wm.open_mainfile(filepath=str(workspace.model_blend))
-        state = bpy.context.scene.endfield_workspace
-        state.workspace_path = str(workspace.workspace_json)
-        state.status = f"Opened {workspace.display_name} materialized model"
         return {"FINISHED"}
 
 
@@ -159,7 +221,7 @@ class ENDFIELD_OT_OpenAnimationTarget(Operator):
             workspace = load_workspace(workspace_path)
             record = _selected_record(state, workspace)
             if record.target_id == "body":
-                target_path = workspace.model_blend
+                target_path = ensure_working_blend(workspace)
                 target_name = "Body"
             else:
                 target = next(
@@ -170,7 +232,7 @@ class ENDFIELD_OT_OpenAnimationTarget(Operator):
                     raise WorkspaceError(
                         f"Animation target is not materialized in this workspace: {record.target_id}"
                     )
-                target_path = target.blend
+                target_path = ensure_working_blend(workspace, target.id)
                 target_name = target.display_name
         except WorkspaceError as error:
             self.report({"ERROR"}, str(error))
@@ -249,6 +311,11 @@ class ENDFIELD_OT_LoadAnimation(Operator):
             if not armatures:
                 raise WorkspaceError("Open the workspace materialized model first")
             armature = max(armatures, key=lambda obj: len(obj.data.bones))
+            for selected in context.selected_objects:
+                selected.select_set(False)
+            armature.hide_set(False)
+            armature.select_set(True)
+            context.view_layer.objects.active = armature
             avatar_retarget = (
                 workspace.avatar_retarget if record.target_id == "body" else None
             )
@@ -306,16 +373,26 @@ class ENDFIELD_PT_CharacterWorkspace(Panel):
     def draw(self, context):
         state = context.scene.endfield_workspace
         layout = self.layout
-        layout.prop(state, "workspace_path")
         row = layout.row(align=True)
-        row.operator("endfield.load_character_workspace", icon="FILE_REFRESH")
-        row.operator("endfield.open_materialized_model", icon="FILE_BLEND")
+        row.operator("endfield.browse_character_workspace", icon="FILE_FOLDER")
+        row.operator("endfield.reopen_recent_workspace", text="", icon="RECOVER_LAST")
+        if state.workspace_path:
+            layout.prop(state, "workspace_path", text="")
         layout.separator()
         try:
             workspace = _workspace(context)
         except (WorkspaceError, OSError):
             workspace = None
+        if workspace is None:
+            layout.label(text="No character workspace open", icon="INFO")
+            if state.status:
+                layout.label(text=state.status, icon="ERROR")
+            return
         if workspace is not None:
+            layout.label(
+                text=f"{workspace.display_name} / {workspace.build_id}",
+                icon="OUTLINER_OB_ARMATURE",
+            )
             layout.label(
                 text=f"Model: {workspace.material_count} materials, {workspace.texture_count} textures",
                 icon="MATERIAL",
@@ -389,6 +466,8 @@ class ENDFIELD_PT_CharacterWorkspace(Panel):
 classes = (
     EndfieldWorkspaceProperties,
     EndfieldWorkspacePreferences,
+    ENDFIELD_OT_BrowseWorkspace,
+    ENDFIELD_OT_ReopenRecentWorkspace,
     ENDFIELD_OT_LoadWorkspace,
     ENDFIELD_OT_OpenMaterializedModel,
     ENDFIELD_OT_OpenAnimationTarget,

@@ -60,6 +60,7 @@ def main() -> int:
     names_to_bundles: dict[str, set[str]] = defaultdict(set)
     bundles_to_names: dict[str, set[str]] = defaultdict(set)
     animationish_bundles: set[str] = set()
+    hierarchy_dependency_bundles: set[str] = set()
     for (chk_name, file_offset, file_length), record_hits in by_storage.items():
         with Path(chk_name).open("rb") as stream:
             for hit in record_hits:
@@ -71,6 +72,8 @@ def main() -> int:
                 bundle = Path(hit["file"]).name
                 if b"/animations/" in context.lower() or character_action_re.search(context):
                     animationish_bundles.add(bundle)
+                if any(marker in context.lower() for marker in (b"postmodel", b"uimodel", b"decoitems")):
+                    hierarchy_dependency_bundles.add(bundle)
                 for raw_name in animation_re.findall(context):
                     name = raw_name.decode("ascii")
                     names_to_bundles[name].add(bundle)
@@ -89,6 +92,7 @@ def main() -> int:
     missing_sample = sorted(sample_names - discovered_names)
     selected_bundles = sorted(
         animationish_bundles
+        | hierarchy_dependency_bundles
         | {bundle for name in matched_sample for bundle in names_to_bundles[name]}
     )
     if not sample_names:
@@ -105,6 +109,7 @@ def main() -> int:
         "missing_sample_name_count": len(missing_sample),
         "selected_bundle_count": len(selected_bundles),
         "animationish_bundle_count": len(animationish_bundles),
+        "hierarchy_dependency_bundle_count": len(hierarchy_dependency_bundles),
         "matched_sample_names": matched_sample,
         "missing_sample_names": missing_sample,
         "names_to_bundles": {name: sorted(values) for name, values in sorted(names_to_bundles.items())},

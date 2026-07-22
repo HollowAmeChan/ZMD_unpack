@@ -151,7 +151,7 @@ index c8843a1..b4ee23c 100644
              var streamedFrames = m_Clip.m_StreamedClip.ReadData();
              var lastDenseFrame = m_Clip.m_DenseClip.m_FrameCount / m_Clip.m_DenseClip.m_SampleRate;
              var lastSampleFrame = streamedFrames.Count > 1 ? streamedFrames[streamedFrames.Count - 2].time : 0.0f;
-@@ -85,6 +93,111 @@ namespace AnimeStudio
+@@ -85,6 +93,117 @@ namespace AnimeStudio
              CreateCurves();
          }
  
@@ -164,6 +164,12 @@ index c8843a1..b4ee23c 100644
 +            }
 +
 +            var buffer = animationClip.m_AclCompressedBuffer;
++            if ((buffer.TransformBufferData?.Length ?? 0) == 0 &&
++                (buffer.FloatBufferData?.Length ?? 0) == 0 &&
++                (buffer.RootMotionBufferData?.Length ?? 0) == 0)
++            {
++                return;
++            }
 +            var transformDecoder = new AclDecompressor(buffer.TransformBufferData);
 +            var floatDecoder = new AclFloatDecompressor(buffer.FloatBufferData);
 +            if (!transformDecoder.IsValid)

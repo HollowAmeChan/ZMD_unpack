@@ -50,6 +50,8 @@ foreach (var clip in clips)
         {
             clip.m_Name,
             clip.m_PathID,
+            source_asset_file = clip.assetsFile.fileName,
+            source_bundle = clip.assetsFile.originalPath,
             output = target,
             bytes = new FileInfo(target).Length,
             curves = Regex.Matches(yaml, "(?m)^  - curve:").Count,
@@ -60,7 +62,14 @@ foreach (var clip in clips)
     }
     catch (Exception error)
     {
-        failures.Add(new { clip.m_Name, clip.m_PathID, error = error.Message });
+        failures.Add(new
+        {
+            clip.m_Name,
+            clip.m_PathID,
+            source_asset_file = clip.assetsFile.fileName,
+            source_bundle = clip.assetsFile.originalPath,
+            error = error.Message,
+        });
         Console.Error.WriteLine($"{clip.m_Name}: {error.Message}");
     }
 }

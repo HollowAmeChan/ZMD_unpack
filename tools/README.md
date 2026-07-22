@@ -9,6 +9,8 @@
   Python ChaCha20 实现交叉验证。
 - `../scripts/endfield_vfs.py`：带单元测试的 VFS v4 解析/解密工具。
 - `../scripts/list_vfs_entries.py`：只读 BLC 索引，按路径和大小选择 Bundle/动画候选，不读取 CHK payload。
+- `../scripts/find_vfs_bundle_strings.py`：在 CHK 中搜索字符串并按 BLC offset 精确映射回逻辑 Bundle 记录。
+- `../scripts/extract_vfs_files.py`：按逻辑路径/显式 basename 精确提取 VFS 文件，并校验解密后 MD5。
 - `../scripts/probe_inner_bundle.py`：对自定义内层 `.ab` 输出签名、CAB 和资源字符串报告。
 - `../scripts/manifest_strings.py`：提取 Brotli manifest 的字符串和路径证据。
 - `../scripts/pe_exports.py`：无第三方依赖的 PE 导出表解析器。
@@ -24,7 +26,8 @@
   UnityFS/SerializedFile 的终末地 `AnimationClip`；对当前缺少 UnityFS 头/块表的 VFS 切片会先给出警告。
 - `../scripts/prepare_animestudio_endfield.ps1`：锁定 `EIHRTeam/AnimeStudio` 提交
   `1fbe5a570976d1f05db514993b4e1697e43cfa5d` 和本机 Ruri `3c7b4292dba07fe98b965cb02577e3b06c97bfeb`，
-  应用 `patches/animestudio-endfield-acl.patch`，构建支持终末地 `0xac11ac11` ACL 的 net10 CLI。
+  顺序应用 `patches/animestudio-endfield-acl.patch` 与 `patches/animestudio-endfield-paths.patch`，构建支持终末地
+  `0xac11ac11` ACL 和跨 Bundle 路径哈希回填的 net10 CLI。
 - `../scripts/export_endfield_animations.ps1`：对当前 VFS 解出的 `.ab` 直接导出 `AnimationClip`；
   自动校验曲线数、路径数、关键帧数、未解析 `path_<hash>` 和 NaN/Infinity。默认发现未解析路径即失败，
   需要保留中间结果时显式使用 `-AllowUnknownPaths`。
@@ -35,6 +38,8 @@
   来源路径清单。
 - `../scripts/map_character_animation_bundles.py`：把角色字符串命中报告与旧样本动画名对照，按 UnityFS 共享前缀后的
   角色名后缀及 `animations/` 路径筛选当前版本候选 Bundle。
+- `../scripts/compare_animation_names.py`：比较旧工程清单和当前导出报告，单独识别有基名证据的 `_1` 复制别名。
+- `../scripts/audit_animation_paths.py`：快速审计全部 `.anim` 的未知路径、NaN/Infinity、IK、脸骨、头发、尾部和布料路径覆盖。
 
 ## 实验性工具
 

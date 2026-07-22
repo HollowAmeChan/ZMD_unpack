@@ -17,7 +17,8 @@ $upstreamRoot = Join-Path $repoRoot 'work\upstream'
 $extractRoot = Join-Path $upstreamRoot 'AnimeStudio-EIHR'
 $sourceRoot = Join-Path $extractRoot "AnimeStudio-$animeCommit"
 $ruriRoot = Join-Path $upstreamRoot 'Ruri.RipperHook'
-$patchPath = Join-Path $repoRoot 'patches\animestudio-endfield-acl.patch'
+$aclPatchPath = Join-Path $repoRoot 'patches\animestudio-endfield-acl.patch'
+$pathsPatchPath = Join-Path $repoRoot 'patches\animestudio-endfield-paths.patch'
 
 New-Item -ItemType Directory -Force -Path $upstreamRoot | Out-Null
 if (-not $ArchivePath) {
@@ -56,10 +57,20 @@ $alreadyPatched = Select-String -LiteralPath $converter -SimpleMatch 'DecodeEndf
 if (-not $alreadyPatched) {
     # Windows PowerShell 5 lacks System.IO.Path.GetRelativePath; the layout is pinned below work/upstream.
     $relativeSource = "work/upstream/AnimeStudio-EIHR/AnimeStudio-$animeCommit"
-    git -C $repoRoot apply --check --ignore-space-change --ignore-whitespace --directory=$relativeSource $patchPath
+    git -C $repoRoot apply --check --ignore-space-change --ignore-whitespace --directory=$relativeSource $aclPatchPath
     if ($LASTEXITCODE -ne 0) { throw 'AnimeStudio Endfield patch preflight failed.' }
-    git -C $repoRoot apply --ignore-space-change --ignore-whitespace --directory=$relativeSource $patchPath
+    git -C $repoRoot apply --ignore-space-change --ignore-whitespace --directory=$relativeSource $aclPatchPath
     if ($LASTEXITCODE -ne 0) { throw 'AnimeStudio Endfield patch failed.' }
+}
+
+$extensions = Join-Path $sourceRoot 'AnimeStudio.Utility\YAML\AnimationClipExtensions.cs'
+$pathsAlreadyPatched = Select-String -LiteralPath $extensions -SimpleMatch 'GlobalTosCache' -Quiet
+if (-not $pathsAlreadyPatched) {
+    $relativeSource = "work/upstream/AnimeStudio-EIHR/AnimeStudio-$animeCommit"
+    git -C $repoRoot apply --check --ignore-space-change --ignore-whitespace --directory=$relativeSource $pathsPatchPath
+    if ($LASTEXITCODE -ne 0) { throw 'AnimeStudio Endfield path patch preflight failed.' }
+    git -C $repoRoot apply --ignore-space-change --ignore-whitespace --directory=$relativeSource $pathsPatchPath
+    if ($LASTEXITCODE -ne 0) { throw 'AnimeStudio Endfield path patch failed.' }
 }
 
 $project = Join-Path $sourceRoot 'AnimeStudio.CLI\AnimeStudio.CLI.csproj'

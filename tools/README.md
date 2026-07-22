@@ -37,6 +37,9 @@
 - `EndfieldComponentInventory/` 与 `../scripts/inventory_endfield_components.ps1`：按宿主 GameObject 正则筛选
   MonoBehaviour，导出终末地 TypeTree 字段、源 Bundle、推断组件类型和同 CAB 的 PPtr 对象名；即使公共 MonoScript
   Bundle 未加载，也能恢复 MC1 cloth/collider 实例。
+- `EndfieldAnimationGraph/` 与 `../scripts/audit_endfield_animation_graph.ps1`：以 `CAB:PathID` 建立 AnimationClip、
+  AnimatorController、Animator、AssetBundle 容器和 MonoBehaviour 的跨 Bundle 引用图；从角色 clip 反向遍历
+  AnimationPlayableAsset、Track、Timeline/业务资产直到闭包稳定，并把未解析外部 PPtr 单独计数。
 - `../scripts/inventory_unity_animations.py`：从已有 Unity 工程或样本目录读取 `.anim` 的 `m_Name`，生成去重、重复名和
   来源路径清单。
 - `../scripts/map_character_animation_bundles.py`：把角色字符串命中报告与旧样本动画名对照，按 UnityFS 共享前缀后的

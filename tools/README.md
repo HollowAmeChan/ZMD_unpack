@@ -1,28 +1,25 @@
-# Tracked Tools
+# 可追踪工具
 
-The repository tracks source and small configuration here. Large game copies,
-downloaded upstream repositories, build trees, logs, and extracted resources stay
-under ignored `work/`.
+本目录只提交源码和小型配置。游戏副本、下载的上游仓库、构建目录和工具安装保留在被忽略的
+`work/`；解包样本、报告和生成结果统一放在被忽略的 `output/endfield/`。
 
-## Stable or verified
+## 稳定或已验证
 
-- `Il2CppRuntimeProbe/`: direct IL2CPP metadata and XXE1 runtime probe. Its
-  `--decrypt` sample path is verified against the Python ChaCha20 implementation.
-- `../scripts/endfield_vfs.py`: VFS v4 parser/decryptor with unit tests.
-- `../scripts/list_vfs_entries.py`: index-only size/path listing for choosing a
-  small representative Bundle or animation candidate before payload extraction.
-- `../scripts/probe_inner_bundle.py`: read-only signature/CAB/asset-string report
-  for the custom inner `.ab` layer.
-- `../scripts/manifest_strings.py`: Brotli manifest string/path evidence tool.
-- `../scripts/pe_exports.py`: dependency-free PE export parser.
-- `../scripts/unity_icall_table.py`: relocates Unity internal-call name/function
-  tables from a marker string; tested with a synthetic PE and the current
-  UnityPlayer.dll.
-- `../scripts/prepare_runtime_copy.ps1`: copies a runtime shell into `work/` and
-  creates a read-only `Endfield_Data` junction without writing the source install.
+- `Il2CppRuntimeProbe/`：直接枚举 IL2CPP metadata，并调用 XXE1 运行时；`--decrypt` 样本已经和
+  Python ChaCha20 实现交叉验证。
+- `../scripts/endfield_vfs.py`：带单元测试的 VFS v4 解析/解密工具。
+- `../scripts/list_vfs_entries.py`：只读 BLC 索引，按路径和大小选择 Bundle/动画候选，不读取 CHK payload。
+- `../scripts/probe_inner_bundle.py`：对自定义内层 `.ab` 输出签名、CAB 和资源字符串报告。
+- `../scripts/manifest_strings.py`：提取 Brotli manifest 的字符串和路径证据。
+- `../scripts/pe_exports.py`：无第三方依赖的 PE 导出表解析器。
+- `../scripts/unity_icall_table.py`：从标记字符串定位 Unity internal-call 名称/函数表；已用合成 PE 和
+  当前 `UnityPlayer.dll` 验证。
+- `../scripts/prepare_runtime_copy.ps1`：把运行时外壳复制到 `work/`，并创建只读
+  `Endfield_Data` 目录联接，不写入原始安装。
+- `../scripts/prepare_ruri_typetree.ps1`：转换 EndField TypeTree，检查四个 AssemblyDumper 前置工件，
+  运行锁定版本的 Ruri AssemblyDumper，并部署 `Ruri.SourceGenerated.dll`。
 
-## Experimental
+## 实验性工具
 
-`runtime_injector/` contains the native process injector and managed-call probe.
-The current protected process rejects `OpenProcess` with error 5, so this directory
-is an auditable experiment rather than a claimed extraction path.
+`runtime_injector/` 包含原生进程注入器和托管调用探针。当前受保护进程以 Win32 error 5 拒绝
+`OpenProcess`，因此这里只保留可审计实验，不把它描述为已经成功的提取链路。

@@ -24,30 +24,20 @@ class BlenderMaterialSelectionTests(unittest.TestCase):
         ]
         self.assertEqual(MODEL_VALIDATOR.choose_base_color(entries), "body_D.png")
 
-    def test_prefers_bump_map_then_split_normal_slot(self):
+    def test_prefers_public_importer_base_color_slot_order(self):
         entries = [
-            {"slot": "_SplitNormalMap", "texture_name": "hair_HN.png"},
-            {"slot": "_BumpMap", "texture_name": "hair_N.png"},
+            {"slot": "_BaseMap", "texture_name": "body_base.png"},
+            {"slot": "_MainTex", "texture_name": "body_main.png"},
         ]
-        self.assertEqual(MODEL_VALIDATOR.choose_normal(entries), "hair_N.png")
+        self.assertEqual(MODEL_VALIDATOR.choose_base_color(entries), "body_main.png")
 
-    def test_uses_split_normal_when_bump_map_is_empty(self):
+    def test_v2_exact_mode_does_not_treat_vfx_maintex_as_base_color(self):
         entries = [
-            {"slot": "_BumpMap", "texture_name": None},
-            {"slot": "_SplitNormalMap", "texture_name": "hair_HN.png"},
+            {"slot": "_MainTex", "texture_name": "effect_mask.png"},
+            {"slot": "_MaskTex", "texture_name": "effect_region.png"},
         ]
-        self.assertEqual(MODEL_VALIDATOR.choose_normal(entries), "hair_HN.png")
-
-    def test_connects_only_the_selected_normal_slot(self):
-        self.assertTrue(
-            MODEL_VALIDATOR.should_connect_slot(
-                "_BumpMap", "hair_N.png", "hair_D.png", "hair_N.png", False, False
-            )
-        )
-        self.assertFalse(
-            MODEL_VALIDATOR.should_connect_slot(
-                "_SplitNormalMap", "hair_HN.png", "hair_D.png", "hair_N.png", False, False
-            )
+        self.assertIsNone(
+            MODEL_VALIDATOR.choose_base_color(entries, exact_slot=True)
         )
 
     def test_prefers_character_diffuse_over_common_lut(self):
@@ -67,16 +57,6 @@ class BlenderMaterialSelectionTests(unittest.TestCase):
             {"Name": "T_actor_common_matcap_10_D.png", "Dest": -1},
         ]
         self.assertIsNone(MODEL_VALIDATOR.choose_base_color(entries))
-
-    def test_prefers_standard_normal_over_hair_normal(self):
-        entries = [
-            {"Name": "T_actor_yvonne_hair_01_HN.png", "Dest": 3},
-            {"Name": "T_actor_yvonne_hair_01_N.png", "Dest": -1},
-        ]
-        self.assertEqual(
-            MODEL_VALIDATOR.choose_normal(entries),
-            "T_actor_yvonne_hair_01_N.png",
-        )
 
     def test_preserves_metadata_only_shader_audit(self):
         self.assertEqual(

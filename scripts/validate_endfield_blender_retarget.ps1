@@ -71,5 +71,11 @@ if ($MaterialsReportPath) {
          $result.material_integration.unique_shader_names.Count -le 0)) {
         throw "Blender did not preserve audited Shader metadata. See $report"
     }
+    if ($materialSource.schema -eq 'endfield-material-properties-v2' -and
+        ($result.material_integration.schema -ne 'endfield-blender-base-color-v1' -or
+         $result.material_integration.file_image_count -le 0 -or
+         $result.material_integration.unexpected_node_types.Count -ne 0)) {
+        throw "Blender material integration is not Base Color only. See $report"
+    }
 }
 Write-Host "Validated Blender action on existing FBX; report=$report blend=$blend"

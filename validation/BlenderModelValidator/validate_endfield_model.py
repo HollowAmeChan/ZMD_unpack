@@ -33,21 +33,27 @@ def texture_slot(entry):
     return entry.get("slot")
 
 
-def property_value(entries, name, default=None):
-    for entry in entries or []:
-        if entry.get("name") == name:
-            return entry.get("value")
-    return default
-
-
-def choose_base_color(entries):
-    slotted = [
-        texture_name(entry)
-        for entry in entries
-        if texture_slot(entry) == "_BaseMap" and texture_name(entry)
-    ]
-    if slotted:
-        return slotted[0]
+def choose_base_color(entries, exact_slot=False):
+    slots = ("_BaseMap",) if exact_slot else (
+        "_MainTex",
+        "_BaseMap",
+        "_BaseColorMap",
+        "_BaseColorTex",
+        "_Albedo",
+        "_AlbedoMap",
+        "_DiffuseMap",
+        "_Diffuse",
+        "_DiffuseTex",
+        "_ColorTex",
+    )
+    for slot in slots:
+        slotted = [
+            texture_name(entry)
+            for entry in entries
+            if texture_slot(entry) == slot and texture_name(entry)
+        ]
+        if slotted:
+            return slotted[0]
     candidates = []
     for entry in entries:
         name = texture_name(entry)
@@ -62,32 +68,6 @@ def choose_base_color(entries):
             name.casefold(),
         )
         candidates.append((score, name))
-    return min(candidates)[1] if candidates else None
-
-
-def choose_normal(entries):
-    for slot in ("_BumpMap", "_SplitNormalMap"):
-        slotted = [
-            texture_name(entry)
-            for entry in entries
-            if texture_slot(entry) == slot and texture_name(entry)
-        ]
-        if slotted:
-            return slotted[0]
-    candidates = []
-    for entry in entries:
-        name = texture_name(entry)
-        if not name:
-            continue
-        lowered = name.casefold()
-        destination = entry.get("Dest", entry.get("dest"))
-        if destination == 3 or lowered.endswith(("_n.png", "_hn.png")):
-            score = (
-                0 if lowered.endswith("_n.png") else 1,
-                0 if "yvonne" in lowered else 1,
-                name.casefold(),
-            )
-            candidates.append((score, name))
     return min(candidates)[1] if candidates else None
 
 
@@ -112,56 +92,13 @@ def load_texture(bpy, path, colorspace):
     return image
 
 
-def link_preview_texture(nodes, links, principled, image, slot, location):
+def link_base_color(nodes, links, principled, image, location):
     image_node = nodes.new("ShaderNodeTexImage")
-    image_node.name = f"Endfield {slot}: {image.name}"
-    image_node.label = f"Endfield preview: {slot} ({image.name})"
+    image_node.name = f"Endfield Base Color: {image.name}"
+    image_node.label = f"Endfield base color: {image.name}"
     image_node.image = image
     image_node.location = location
-
-    if slot == "_BaseMap":
-        links.new(image_node.outputs["Color"], principled.inputs["Base Color"])
-        return "base_color"
-    if slot in ("_BumpMap", "_SplitNormalMap"):
-        normal_node = nodes.new("ShaderNodeNormalMap")
-        normal_node.name = f"Endfield Normal Map: {image.name}"
-        normal_node.label = f"Endfield preview: {slot} Normal Map"
-        normal_node.location = (location[0] + 280, location[1])
-        links.new(image_node.outputs["Color"], normal_node.inputs["Color"])
-        links.new(normal_node.outputs["Normal"], principled.inputs["Normal"])
-        return "normal"
-    if slot == "_EmissionMap":
-        links.new(image_node.outputs["Color"], principled.inputs["Emission Color"])
-        return "emission"
-    if slot == "_MetallicGlossMap":
-        separate = nodes.new("ShaderNodeSeparateColor")
-        separate.name = f"Endfield Metallic/Smoothness Split: {image.name}"
-        separate.label = "Endfield preview: Metallic(R), Smoothness(A)"
-        separate.location = (location[0] + 280, location[1])
-        invert = nodes.new("ShaderNodeMath")
-        invert.operation = "SUBTRACT"
-        invert.inputs[0].default_value = 1.0
-        invert.name = f"Endfield Roughness: {image.name}"
-        invert.label = "Endfield preview: Roughness = 1 - A"
-        invert.location = (location[0] + 500, location[1] - 80)
-        links.new(image_node.outputs["Color"], separate.inputs["Color"])
-        links.new(separate.outputs["Red"], principled.inputs["Metallic"])
-        links.new(image_node.outputs["Alpha"], invert.inputs[1])
-        links.new(invert.outputs[0], principled.inputs["Roughness"])
-        return "metallic_smoothness"
-    return None
-
-
-def should_connect_slot(slot, name, selected_base, selected_normal, use_emission, use_metallic):
-    if slot == "_BaseMap":
-        return name == selected_base
-    if slot in ("_BumpMap", "_SplitNormalMap"):
-        return name == selected_normal
-    if slot == "_EmissionMap":
-        return use_emission
-    if slot == "_MetallicGlossMap":
-        return use_metallic
-    return False
+    links.new(image_node.outputs["Color"], principled.inputs["Base Color"])
 
 
 def shader_audit(definition):
@@ -186,6 +123,7 @@ def integrate_materials(bpy, materials_report):
     definitions = payload.get("materials", []) if isinstance(payload, dict) else payload
     texture_dir = os.path.dirname(report_path)
     results = []
+    configured_materials = []
     for definition in definitions:
         material_name = definition.get("Name") or definition.get("name")
         entries = definition.get("texture_slots") or definition.get("textures") or []
@@ -203,15 +141,16 @@ def integrate_materials(bpy, materials_report):
             "material": material_name,
             "found": material is not None,
             "shader": shader_audit(definition),
-            "base_color": choose_base_color(entries),
-            "normal": choose_normal(entries),
+            "base_color": choose_base_color(
+                entries, exact_slot=schema == "endfield-material-properties-v2"
+            ),
             "connected": [],
-            "loaded_unconnected": [],
             "missing_files": [],
         }
         if material is None:
             results.append(result)
             continue
+        configured_materials.append(material)
         material.use_nodes = True
         if result["shader"]:
             material["endfield_shader_name"] = result["shader"]["name"]
@@ -224,79 +163,74 @@ def integrate_materials(bpy, materials_report):
                 material["endfield_shader_object_bytes"] = result["shader"]["object_bytes"]
         nodes = material.node_tree.nodes
         links = material.node_tree.links
-        principled = next((node for node in nodes if node.type == "BSDF_PRINCIPLED"), None)
-        if principled is None:
-            result["error"] = "missing Principled BSDF"
-            results.append(result)
-            continue
-        for node in list(nodes):
-            if node.label.startswith(("Endfield preview:", "Endfield audit only:")):
-                nodes.remove(node)
+        nodes.clear()
+        output_node = nodes.new("ShaderNodeOutputMaterial")
+        output_node.location = (400, 0)
+        principled = nodes.new("ShaderNodeBsdfPrincipled")
+        principled.location = (0, 0)
+        links.new(principled.outputs["BSDF"], output_node.inputs["Surface"])
 
-        use_emission = float(property_value(definition.get("floats"), "_UseEmission", 0) or 0) > 0.5
-        use_metallic = float(
-            property_value(definition.get("floats"), "_UseMetallicGlossMap", 0) or 0
-        ) > 0.5
-        y = principled.location.y + 300
-        for entry in nonempty_entries:
-            slot = texture_slot(entry)
-            name = texture_name(entry)
-            if slot is None:
-                if name == result["base_color"]:
-                    slot = "_BaseMap"
-                elif name == result["normal"]:
-                    slot = "_BumpMap"
-                else:
-                    slot = "_AuditOnly"
-            path = texture_path(texture_dir, entry)
-            colorspace = "sRGB" if slot in ("_BaseMap", "_EmissionMap") else "Non-Color"
-            image = load_texture(bpy, path, colorspace)
+        selected = next(
+            (
+                entry
+                for entry in nonempty_entries
+                if texture_name(entry) == result["base_color"]
+            ),
+            None,
+        )
+        if selected is not None:
+            path = texture_path(texture_dir, selected)
+            image = load_texture(bpy, path, "sRGB")
             if image is None:
                 result["missing_files"].append(path)
-                continue
-            should_connect = should_connect_slot(
-                slot,
-                name,
-                result["base_color"],
-                result["normal"],
-                use_emission,
-                use_metallic,
-            )
-            if should_connect:
-                connected = link_preview_texture(
+            else:
+                link_base_color(
                     nodes,
                     links,
                     principled,
                     image,
-                    slot,
-                    (principled.location.x - 800, y),
+                    (principled.location.x - 800, principled.location.y + 100),
                 )
-                if connected:
-                    result["connected"].append(connected)
-            else:
-                image_node = nodes.new("ShaderNodeTexImage")
-                image_node.image = image
-                image_node.location = (principled.location.x - 800, y)
-                image_node.name = f"Endfield audit {slot}: {name}"
-                image_node.label = f"Endfield audit only: {slot} ({name})"
-                result["loaded_unconnected"].append(slot)
-            y -= 220
+                result["connected"].append("base_color")
         results.append(result)
+    for image in list(bpy.data.images):
+        if image.source == "FILE" and image.users == 0:
+            bpy.data.images.remove(image)
     shaders = [item["shader"] for item in results if item["found"] and item["shader"]]
+    allowed_node_types = {"BSDF_PRINCIPLED", "OUTPUT_MATERIAL", "TEX_IMAGE"}
+    node_type_counts = {}
+    for material in configured_materials:
+        if not material.use_nodes:
+            continue
+        for node in material.node_tree.nodes:
+            node_type_counts[node.type] = node_type_counts.get(node.type, 0) + 1
+    unexpected_node_types = sorted(
+        node_type for node_type in node_type_counts if node_type not in allowed_node_types
+    )
     return {
-        "schema": "endfield-blender-material-preview-v2",
+        "schema": "endfield-blender-base-color-v1",
         "source_schema": schema or "animestudio-imported-material-list",
         "materials_report": report_path,
         "definition_count": len(definitions),
+        "configured_material_count": sum(item["found"] for item in results),
+        "unused_material_definition_count": sum(
+            not item["found"] for item in results
+        ),
         "base_color_connected": sum("base_color" in item["connected"] for item in results),
-        "normal_connected": sum("normal" in item["connected"] for item in results),
-        "emission_connected": sum("emission" in item["connected"] for item in results),
-        "metallic_smoothness_connected": sum(
-            "metallic_smoothness" in item["connected"] for item in results
+        "base_color_candidate_count": sum(
+            item["base_color"] is not None for item in results
         ),
-        "loaded_unconnected_slot_count": sum(
-            len(item["loaded_unconnected"]) for item in results
+        "ignored_non_base_texture_reference_count": sum(
+            max(0, len([
+                entry
+                for entry in (definition.get("texture_slots") or definition.get("textures") or [])
+                if texture_name(entry)
+            ]) - (1 if result["base_color"] else 0))
+            for definition, result in zip(definitions, results)
         ),
+        "file_image_count": sum(image.source == "FILE" for image in bpy.data.images),
+        "node_type_counts": dict(sorted(node_type_counts.items())),
+        "unexpected_node_types": unexpected_node_types,
         "missing_file_count": sum(len(item["missing_files"]) for item in results),
         "shader_material_count": len(shaders),
         "unique_shader_names": sorted({item["name"] for item in shaders}),

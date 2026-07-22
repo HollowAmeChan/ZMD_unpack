@@ -19,6 +19,7 @@ $sourceRoot = Join-Path $extractRoot "AnimeStudio-$animeCommit"
 $ruriRoot = Join-Path $upstreamRoot 'Ruri.RipperHook'
 $aclPatchPath = Join-Path $repoRoot 'patches\animestudio-endfield-acl.patch'
 $pathsPatchPath = Join-Path $repoRoot 'patches\animestudio-endfield-paths.patch'
+$shaderPatchPath = Join-Path $repoRoot 'patches\animestudio-endfield-shader-metadata.patch'
 
 New-Item -ItemType Directory -Force -Path $upstreamRoot | Out-Null
 if (-not $ArchivePath) {
@@ -71,6 +72,16 @@ if (-not $pathsAlreadyPatched) {
     if ($LASTEXITCODE -ne 0) { throw 'AnimeStudio Endfield path patch preflight failed.' }
     git -C $repoRoot apply --ignore-space-change --ignore-whitespace --directory=$relativeSource $pathsPatchPath
     if ($LASTEXITCODE -ne 0) { throw 'AnimeStudio Endfield path patch failed.' }
+}
+
+$shader = Join-Path $sourceRoot 'AnimeStudio\Classes\Shader.cs'
+$shaderAlreadyPatched = Select-String -LiteralPath $shader -SimpleMatch 'm_MetadataOnly' -Quiet
+if (-not $shaderAlreadyPatched) {
+    $relativeSource = "work/upstream/AnimeStudio-EIHR/AnimeStudio-$animeCommit"
+    git -C $repoRoot apply --check --ignore-space-change --ignore-whitespace --directory=$relativeSource $shaderPatchPath
+    if ($LASTEXITCODE -ne 0) { throw 'AnimeStudio Endfield Shader patch preflight failed.' }
+    git -C $repoRoot apply --ignore-space-change --ignore-whitespace --directory=$relativeSource $shaderPatchPath
+    if ($LASTEXITCODE -ne 0) { throw 'AnimeStudio Endfield Shader patch failed.' }
 }
 
 $project = Join-Path $sourceRoot 'AnimeStudio.CLI\AnimeStudio.CLI.csproj'

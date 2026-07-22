@@ -137,7 +137,7 @@ if (!listOnly && selected is not null)
         materialPropertyReportPath = Path.Combine(output, "material_properties.json");
         File.WriteAllText(materialPropertyReportPath, JsonSerializer.Serialize(new
         {
-            schema = "endfield-material-properties-v1",
+            schema = "endfield-material-properties-v2",
             root_name = selected.Root.m_Name,
             root_path_id = selected.Root.m_PathID,
             materials = CollectResolvedMaterials(selected.Root)
@@ -348,6 +348,13 @@ static object DescribeMaterialReferenceAudit(GameObject root)
             reference = DescribeReference(material.m_Shader, material.assetsFile),
             resolution,
             raw_shader_object_instantiated = shader is not null,
+            metadata_only = shader?.m_MetadataOnly,
+            tail_parse_warning = shader?.m_TailParseWarning,
+            tail_failure_relative_position = shader?.m_TailFailureRelativePosition,
+            object_bytes = shader?.byteSize,
+            target_key = shader is not null
+                ? $"{shader.assetsFile.fileName}:{shader.m_PathID}"
+                : $"unresolved:{material.assetsFile.fileName}:{material.m_Shader.m_FileID}:{material.m_Shader.m_PathID}",
         };
     }).ToArray();
     var textureReferences = materials.SelectMany(material =>
@@ -369,12 +376,25 @@ static object DescribeMaterialReferenceAudit(GameObject root)
                     texture_instantiated = texture is not null,
                 };
             })).ToArray();
+    var uniqueShaderGroups = shaderReferences
+        .GroupBy(item => item.target_key, StringComparer.OrdinalIgnoreCase)
+        .ToArray();
     return new
     {
         material_count = materials.Length,
         shader_reference_count = shaderReferences.Length,
         resolved_shader_reference_count = shaderReferences.Count(item => item.raw_shader_object_instantiated),
         unresolved_shader_reference_count = shaderReferences.Count(item => !item.raw_shader_object_instantiated),
+        metadata_only_shader_reference_count = shaderReferences.Count(item => item.metadata_only == true),
+        complete_shader_reference_count = shaderReferences.Count(item =>
+            item.raw_shader_object_instantiated && item.metadata_only != true),
+        unique_shader_target_count = uniqueShaderGroups.Length,
+        unique_resolved_shader_object_count = uniqueShaderGroups.Count(group =>
+            group.Any(item => item.raw_shader_object_instantiated)),
+        metadata_only_unique_shader_object_count = uniqueShaderGroups.Count(group =>
+            group.Any(item => item.metadata_only == true)),
+        complete_unique_shader_object_count = uniqueShaderGroups.Count(group =>
+            group.Any(item => item.raw_shader_object_instantiated && item.metadata_only != true)),
         texture_reference_count = textureReferences.Length,
         resolved_texture_reference_count = textureReferences.Count(item => item.texture_instantiated),
         unresolved_texture_reference_count = textureReferences.Count(item => !item.texture_instantiated),
@@ -396,6 +416,10 @@ static object DescribeMaterialProperties(Material material, string output)
         shader = DescribeReference(material.m_Shader, material.assetsFile),
         shader_name = shader?.Name,
         shader_resolution = shaderResolution,
+        shader_metadata_only = shader?.m_MetadataOnly,
+        shader_tail_parse_warning = shader?.m_TailParseWarning,
+        shader_tail_failure_relative_position = shader?.m_TailFailureRelativePosition,
+        shader_object_bytes = shader?.byteSize,
         texture_slots = material.m_SavedProperties.m_TexEnvs.Select(texEnv =>
         {
             TryResolveReference(

@@ -164,6 +164,20 @@ def should_connect_slot(slot, name, selected_base, selected_normal, use_emission
     return False
 
 
+def shader_audit(definition):
+    name = definition.get("shader_name")
+    if not name:
+        return None
+    return {
+        "name": name,
+        "metadata_only": bool(definition.get("shader_metadata_only", False)),
+        "tail_failure_relative_position": definition.get(
+            "shader_tail_failure_relative_position"
+        ),
+        "object_bytes": definition.get("shader_object_bytes"),
+    }
+
+
 def integrate_materials(bpy, materials_report):
     report_path = os.path.abspath(materials_report)
     with open(report_path, "r", encoding="utf-8-sig") as stream:
@@ -188,6 +202,7 @@ def integrate_materials(bpy, materials_report):
         result = {
             "material": material_name,
             "found": material is not None,
+            "shader": shader_audit(definition),
             "base_color": choose_base_color(entries),
             "normal": choose_normal(entries),
             "connected": [],
@@ -198,6 +213,15 @@ def integrate_materials(bpy, materials_report):
             results.append(result)
             continue
         material.use_nodes = True
+        if result["shader"]:
+            material["endfield_shader_name"] = result["shader"]["name"]
+            material["endfield_shader_metadata_only"] = result["shader"]["metadata_only"]
+            if result["shader"]["tail_failure_relative_position"] is not None:
+                material["endfield_shader_tail_failure_offset"] = result["shader"][
+                    "tail_failure_relative_position"
+                ]
+            if result["shader"]["object_bytes"] is not None:
+                material["endfield_shader_object_bytes"] = result["shader"]["object_bytes"]
         nodes = material.node_tree.nodes
         links = material.node_tree.links
         principled = next((node for node in nodes if node.type == "BSDF_PRINCIPLED"), None)
@@ -206,7 +230,7 @@ def integrate_materials(bpy, materials_report):
             results.append(result)
             continue
         for node in list(nodes):
-            if node.label.startswith("Endfield preview:"):
+            if node.label.startswith(("Endfield preview:", "Endfield audit only:")):
                 nodes.remove(node)
 
         use_emission = float(property_value(definition.get("floats"), "_UseEmission", 0) or 0) > 0.5
@@ -258,6 +282,7 @@ def integrate_materials(bpy, materials_report):
                 result["loaded_unconnected"].append(slot)
             y -= 220
         results.append(result)
+    shaders = [item["shader"] for item in results if item["found"] and item["shader"]]
     return {
         "schema": "endfield-blender-material-preview-v2",
         "source_schema": schema or "animestudio-imported-material-list",
@@ -273,6 +298,11 @@ def integrate_materials(bpy, materials_report):
             len(item["loaded_unconnected"]) for item in results
         ),
         "missing_file_count": sum(len(item["missing_files"]) for item in results),
+        "shader_material_count": len(shaders),
+        "unique_shader_names": sorted({item["name"] for item in shaders}),
+        "metadata_only_shader_material_count": sum(
+            item["metadata_only"] for item in shaders
+        ),
         "materials": results,
     }
 

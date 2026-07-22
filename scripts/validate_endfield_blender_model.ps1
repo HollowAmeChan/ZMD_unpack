@@ -55,9 +55,14 @@ if ($MaterialsReportPath) {
     if ($result.material_integration.missing_file_count -ne 0) {
         throw "Blender material integration has missing texture files. See $report"
     }
-    if ($materialSource.schema -eq 'endfield-material-properties-v1' -and
+    if ($materialSource.schema -like 'endfield-material-properties-v*' -and
         $result.material_integration.source_schema -ne $materialSource.schema) {
         throw "Blender did not preserve the audited material-property schema. See $report"
+    }
+    if ($materialSource.schema -eq 'endfield-material-properties-v2' -and
+        ($result.material_integration.shader_material_count -le 0 -or
+         $result.material_integration.unique_shader_names.Count -le 0)) {
+        throw "Blender did not preserve audited Shader metadata. See $report"
     }
 }
 Write-Host "Validated Blender FBX import; meshes=$($result.mesh_object_count) vertices=$($result.vertex_count) report=$report blend=$blend"

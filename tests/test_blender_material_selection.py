@@ -78,6 +78,27 @@ class BlenderMaterialSelectionTests(unittest.TestCase):
             "T_actor_yvonne_hair_01_N.png",
         )
 
+    def test_preserves_metadata_only_shader_audit(self):
+        self.assertEqual(
+            MODEL_VALIDATOR.shader_audit(
+                {
+                    "shader_name": "HGRP/CharacterNPR_Hair",
+                    "shader_metadata_only": True,
+                    "shader_tail_failure_relative_position": 10122180,
+                    "shader_object_bytes": 10109184,
+                }
+            ),
+            {
+                "name": "HGRP/CharacterNPR_Hair",
+                "metadata_only": True,
+                "tail_failure_relative_position": 10122180,
+                "object_bytes": 10109184,
+            },
+        )
+
+    def test_legacy_material_definition_has_no_shader_audit(self):
+        self.assertIsNone(MODEL_VALIDATOR.shader_audit({"Name": "legacy"}))
+
 
 if __name__ == "__main__":
     unittest.main()

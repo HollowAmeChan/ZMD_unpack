@@ -34,8 +34,9 @@
   UnityFS/SerializedFile 的终末地 `AnimationClip`；对当前缺少 UnityFS 头/块表的 VFS 切片会先给出警告。
 - `../scripts/prepare_animestudio_endfield.ps1`：锁定 `EIHRTeam/AnimeStudio` 提交
   `1fbe5a570976d1f05db514993b4e1697e43cfa5d` 和本机 Ruri `3c7b4292dba07fe98b965cb02577e3b06c97bfeb`，
-  顺序应用 `patches/animestudio-endfield-acl.patch` 与 `patches/animestudio-endfield-paths.patch`，构建支持终末地
-  `0xac11ac11` ACL 和跨 Bundle 路径哈希回填的 net10 CLI。
+  顺序应用 `patches/animestudio-endfield-acl.patch`、`patches/animestudio-endfield-paths.patch` 与
+  `patches/animestudio-endfield-shader-metadata.patch`，构建支持终末地 `0xac11ac11` ACL、跨 Bundle 路径哈希回填，
+  以及保留 HGRP Shader 元数据并明确标记未完成 GPU 尾段的 net10 CLI。
 - `../scripts/export_endfield_animations.ps1`：对当前 VFS 解出的 `.ab` 直接导出 `AnimationClip`；
   自动校验曲线数、路径数、关键帧数、未解析 `path_<hash>` 和 NaN/Infinity。默认发现未解析路径即失败，
   需要保留中间结果时显式使用 `-AllowUnknownPaths`。
@@ -54,11 +55,15 @@
 - `EndfieldCabIndex/` 与 `../scripts/index_endfield_cabs.ps1`：把一批 `.ab` 装入同一个 AnimeStudio
   `AssetsManager`，输出每个物理 Bundle 的真实 SerializedFile CAB 名、对象数和外部 CAB 引用；用于把 VFS
   字符串候选从“引用者”与“目标资产承载包”中区分出来。
+- `EndfieldShaderProbe/` 与 `../scripts/probe_endfield_shaders.ps1`：按原始 class 48 `ObjectInfo` 重放 Shader，记录
+  CAB/PathID、对象 SHA-256、失败相对偏移、异常、Shader 名称和属性数；包装器要求正常 `AssetsManager` 与独立重放
+  都能恢复名称/属性。当前 Endfield 补丁只把 GPU 平台二进制尾段失败降级为可审计 `metadata_only`，不冒充完整反编译。
 - `EndfieldModelExporter/` 与 `../scripts/export_endfield_model.ps1`：跨 Bundle 查找精确 GameObject 根，优先走
   Animator/Avatar 优化层级，Avatar 未闭合时显式退回直接 Transform 层级；按顶点数选择候选并导出带 skin、
   blend shape、全节点和 PNG 贴图的 FBX，同时写出渲染器 Mesh/Material PPtr、缺失 CAB、`materials.json` 及
   `material_properties.json`。后者保留 Unity `m_TexEnvs` 原始槽名、纹理 PPtr/解析路径、scale/offset、全部
-  int/float/color 和 Shader PPtr；主报告另行统计 Material -> Texture/Shader 的深层引用解析状态。
+  int/float/color、Shader PPtr、HGRP Shader 名称/属性契约和 metadata-only 尾段状态；主报告另行统计
+  Material -> Texture/Shader 的深层引用解析状态及完整/metadata-only Shader 数。
 - `../validation/EndfieldAnimationValidator/` 与 `../scripts/validate_endfield_unity_import.ps1`：用真实 Unity Editor
   批处理导入代表性 `.anim`，枚举组件级绑定和全部 key，审计未知路径与非有限值；样本、Library、Packages 和日志不提交。
 - `../validation/BlenderAnimationValidator/validate_endfield_animations.py` 与
@@ -73,6 +78,7 @@
   面、UV、骨架、骨骼、shape key、材质、图像和有限包围盒，并保存可复查 `.blend`。旧 `materials.json` 继续使用
   文件名启发式；`material_properties.json` 则按原始 `_BaseMap`、`_BumpMap`/`_SplitNormalMap`、
   `_MetallicGlossMap` 及对应启用开关保守连接，其余游戏专用槽作为具名、未连接的审计图像节点保留。
+  v2 报告还把 HGRP Shader 名称、metadata-only 标志、尾段失败偏移和对象大小写入 Blender 材质自定义属性。
 - `../scripts/inventory_unity_animations.py`：从已有 Unity 工程或样本目录读取 `.anim` 的 `m_Name`，生成去重、重复名和
   来源路径清单。
 - `../scripts/map_character_animation_bundles.py`：把角色字符串命中报告与旧样本动画名对照，按 UnityFS 共享前缀后的

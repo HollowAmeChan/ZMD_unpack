@@ -68,6 +68,19 @@
   材质接入器，把 FBX、全部 PNG、`material_properties.json`、贴好 Base Color 的最终 `.blend`、验证报告和统一
   `endfield-model-materialized-flow-v1` 报告放在同一输出目录。流程要求每个实际 FBX 材质都命中审计定义、所有材质槽均已
   分配、所有已选底图文件存在，并重新打开保存后的 `.blend` 核对材质数和图片节点使用点，避免把内存中接线误报为最终产物。
+- `../scripts/extract_endfield_character_workspace.ps1`：按需角色工作区的正式入口。读取
+  `../profiles/endfield/characters/*.json`，从角色 token 发现候选动画/层级 Bundle，用 Profile 固化的模型种子走
+  `manifest.hgmmap` 传递闭包，然后在同一个工作区生成材质化模型、角色 `.anim`、RootMotion sidecar、Animator/Timeline
+  引用图和 TypeTree 组件报告。默认只生成一个模型 `.blend`；只有传入 `-AnimationName` 才为该动作生成组合 `.blend`，不把
+  全角色动作一次性烘焙成海量 Blender 文件。`-PlanOnly` 不要求游戏目录存在，只写 `extraction_plan.json`，不会扫描 VFS
+  或创建工作区目录树。
+- `../profiles/endfield/characters/`：版本锁定的角色选择描述。Profile 记录 build ID、VFS group、模型根/PathID、Manifest
+  种子和已验证补充 Bundle；它是可审计的角色入口，不把全局 VFS 候选硬编码进 Blender 插件。
+- `../blender_addons/endfield_character_workspace/`：最小 Blender 4.4+ 插件。打开工作区的材质化模型后，通过 Sidebar 的
+  `Endfield` 面板按名称筛选并加载单条动画；它复用 RuriRipperImporter 的磁盘快路径和骨架路径匹配门禁，拒绝外部骨架或
+  float-only 片段强行套到主体模型。`../scripts/validate_endfield_workspace_addon.ps1` 提供无头注册回归。
+  该验证器也可传入 `-WorkspacePath` 与 `-AnimationName`，实际打开工作区模型并构建一个 Action；成功报告记录 Blender 版本、
+  骨架数、Action 数、帧范围和路径匹配状态。
 - `../validation/EndfieldAnimationValidator/` 与 `../scripts/validate_endfield_unity_import.ps1`：用真实 Unity Editor
   批处理导入代表性 `.anim`，枚举组件级绑定和全部 key，审计未知路径与非有限值；样本、Library、Packages 和日志不提交。
 - `../validation/BlenderAnimationValidator/validate_endfield_animations.py` 与

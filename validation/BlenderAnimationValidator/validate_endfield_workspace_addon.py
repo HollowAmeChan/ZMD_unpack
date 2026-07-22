@@ -1,0 +1,93 @@
+import argparse
+import json
+import os
+import sys
+
+
+def parse_args():
+    raw = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--addon-parent", required=True)
+    parser.add_argument("--report", required=True)
+    parser.add_argument("--workspace")
+    parser.add_argument("--animation-name")
+    return parser.parse_args(raw)
+
+
+def main():
+    args = parse_args()
+    import bpy
+
+    addon_parent = os.path.abspath(args.addon_parent)
+    sys.path.insert(0, addon_parent)
+    import endfield_character_workspace as addon
+
+    addon.register()
+    workspace_validation = None
+    try:
+        registered = {
+            "scene_property": hasattr(bpy.types.Scene, "endfield_workspace"),
+            "load_workspace_operator": hasattr(bpy.ops.endfield, "load_character_workspace"),
+            "open_model_operator": hasattr(bpy.ops.endfield, "open_materialized_model"),
+            "load_animation_operator": hasattr(bpy.ops.endfield, "load_selected_animation"),
+        }
+        if args.workspace:
+            from endfield_character_workspace.workspace import load_workspace
+
+            workspace_path = os.path.abspath(args.workspace)
+            workspace = load_workspace(workspace_path)
+            state = bpy.context.scene.endfield_workspace
+            state.workspace_path = workspace_path
+            if bpy.ops.endfield.load_character_workspace() != {"FINISHED"}:
+                raise RuntimeError("Load Workspace operator did not finish")
+            if not args.animation_name:
+                raise RuntimeError("--animation-name is required with --workspace")
+            selected = [
+                index
+                for index, record in enumerate(workspace.animations)
+                if record.name == args.animation_name
+            ]
+            if len(selected) != 1:
+                raise RuntimeError(
+                    f"Animation name is not unique in workspace: {args.animation_name}"
+                )
+            if bpy.ops.endfield.open_materialized_model() != {"FINISHED"}:
+                raise RuntimeError("Open Materialized Model operator did not finish")
+            state = bpy.context.scene.endfield_workspace
+            state.selected_animation = str(selected[0])
+            if bpy.ops.endfield.load_selected_animation() != {"FINISHED"}:
+                raise RuntimeError("Load Selected Animation operator did not finish")
+            armatures = [obj for obj in bpy.context.scene.objects if obj.type == "ARMATURE"]
+            actions = [action for action in bpy.data.actions if action.users]
+            workspace_validation = {
+                "success": bool(armatures and actions),
+                "workspace": workspace_path,
+                "animation_name": args.animation_name,
+                "armature_count": len(armatures),
+                "action_count": len(actions),
+                "frame_start": bpy.context.scene.frame_start,
+                "frame_end": bpy.context.scene.frame_end,
+                "status": state.status,
+            }
+            if not workspace_validation["success"]:
+                raise RuntimeError("Workspace loaded but no armature/action was produced")
+    finally:
+        addon.unregister()
+    report = {
+        "schema": "endfield-blender-workspace-addon-validation-v1",
+        "blender_version": bpy.app.version_string,
+        "addon_parent": addon_parent,
+        "registered": registered,
+        "workspace_validation": workspace_validation,
+        "unregistered_scene_property": not hasattr(bpy.types.Scene, "endfield_workspace"),
+    }
+    report_path = os.path.abspath(args.report)
+    os.makedirs(os.path.dirname(report_path), exist_ok=True)
+    with open(report_path, "w", encoding="utf-8", newline="\n") as stream:
+        json.dump(report, stream, ensure_ascii=True, indent=2)
+    if not all(registered.values()) or not report["unregistered_scene_property"]:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

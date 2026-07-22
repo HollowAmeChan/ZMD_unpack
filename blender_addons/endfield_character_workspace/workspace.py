@@ -11,6 +11,18 @@ class WorkspaceError(RuntimeError):
     pass
 
 
+class AvatarSidecar:
+    def __init__(self, path: Path, avatar: dict, human_bone_count: int):
+        self.path = str(path)
+        self._avatar = avatar
+        self.human_bone_count = human_bone_count
+
+    def first(self, class_name: str):
+        if class_name != "Avatar":
+            return None
+        return type("AvatarDocument", (), {"data": self._avatar})()
+
+
 @dataclass(frozen=True)
 class AnimationRecord:
     name: str
@@ -63,6 +75,8 @@ class CharacterWorkspace:
     model_blend: Path
     model_fbx: Path
     material_properties: Path
+    avatar_retarget: Path | None
+    avatar_human_bone_count: int
     animation_report: Path
     animations: tuple[AnimationRecord, ...]
     attachments: tuple[AttachmentRecord, ...]
@@ -92,6 +106,26 @@ def _inside(root: Path, value: str, label: str, *, file=True) -> Path:
     return path
 
 
+def load_avatar_sidecar(path: str | Path) -> AvatarSidecar:
+    sidecar_path = Path(path).expanduser().resolve()
+    try:
+        document = json.loads(sidecar_path.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise WorkspaceError(f"Cannot read Avatar sidecar: {error}") from error
+    if document.get("schema") != "endfield-avatar-retarget-v1":
+        raise WorkspaceError(f"Unsupported Avatar sidecar schema: {document.get('schema')}")
+    avatar = document.get("avatar")
+    if not isinstance(avatar, dict) or not avatar.get("m_Avatar"):
+        raise WorkspaceError("Avatar sidecar has no m_Avatar data")
+    source = document.get("source") or {}
+    human_bone_count = int(source.get("valid_human_bone_count", 0))
+    if human_bone_count < 15:
+        raise WorkspaceError(
+            f"Avatar sidecar maps too few HumanBones: {human_bone_count}"
+        )
+    return AvatarSidecar(sidecar_path, avatar, human_bone_count)
+
+
 def load_workspace(path: str | Path) -> CharacterWorkspace:
     workspace_json = Path(path).expanduser().resolve()
     if not workspace_json.is_file():
@@ -119,6 +153,11 @@ def load_workspace(path: str | Path) -> CharacterWorkspace:
     material_properties = _inside(
         root, model.get("material_properties"), "material properties"
     )
+    avatar_retarget = None
+    avatar_human_bone_count = 0
+    if model.get("avatar_retarget"):
+        avatar_retarget = _inside(root, model.get("avatar_retarget"), "Avatar sidecar")
+        avatar_human_bone_count = load_avatar_sidecar(avatar_retarget).human_bone_count
     animation_directory = _inside(
         root, animations.get("directory"), "animation directory", file=False
     )
@@ -213,6 +252,8 @@ def load_workspace(path: str | Path) -> CharacterWorkspace:
         model_blend=model_blend,
         model_fbx=model_fbx,
         material_properties=material_properties,
+        avatar_retarget=avatar_retarget,
+        avatar_human_bone_count=avatar_human_bone_count,
         animation_report=animation_report,
         animations=tuple(records),
         attachments=tuple(attachment_records),

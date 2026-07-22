@@ -29,6 +29,7 @@ if ($profile.schema -ne 'endfield-character-profile-v1' -or
 $clipExcludeRegex = if ($profile.runtime.clip_exclude_regex) {
     [string]$profile.runtime.clip_exclude_regex
 } else { '' }
+$requiresHumanoidAvatar = [bool]$profile.model.require_humanoid_avatar
 
 $output = if ([IO.Path]::IsPathRooted($OutputPath)) {
     [IO.Path]::GetFullPath($OutputPath)
@@ -63,6 +64,7 @@ if ($PlanOnly) {
             root_name = [string]$profile.model.root_name
             path_id = [long]$profile.model.path_id
             bundle_seeds = @($profile.model.bundle_seeds)
+            require_humanoid_avatar = $requiresHumanoidAvatar
         }
         animation_selection = [ordered]@{
             include_regex = [string]$profile.runtime.clip_regex
@@ -246,7 +248,16 @@ if (-not ($Resume -and (Test-Path -LiteralPath $modelExtractReport))) {
 
 $modelOutput = Join-Path $output 'assets\model'
 $modelFlowReport = Join-Path $modelOutput 'materialized_flow_report.json'
-if (-not ($Resume -and (Test-Path -LiteralPath $modelFlowReport))) {
+$reuseModelFlow = $false
+if ($Resume -and (Test-Path -LiteralPath $modelFlowReport)) {
+    $existingModelFlow = Get-Content -LiteralPath $modelFlowReport -Raw -Encoding UTF8 | ConvertFrom-Json
+    $reuseModelFlow = $existingModelFlow.schema -eq 'endfield-model-materialized-flow-v3' -and
+        (-not $requiresHumanoidAvatar -or
+            ($existingModelFlow.contracts.humanoid_avatar_exported -and
+             $existingModelFlow.avatar_retarget -and
+             (Test-Path -LiteralPath ([string]$existingModelFlow.avatar_retarget))))
+}
+if (-not $reuseModelFlow) {
     $modelArgs = @{
         BundlePath = $modelBundles
         OutputPath = $modelOutput
@@ -258,6 +269,11 @@ if (-not ($Resume -and (Test-Path -LiteralPath $modelFlowReport))) {
     & (Join-Path $PSScriptRoot 'extract_endfield_model_materialized.ps1') @modelArgs
 }
 $modelFlow = Get-Content -LiteralPath $modelFlowReport -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($requiresHumanoidAvatar -and (-not $modelFlow.contracts.humanoid_avatar_exported -or
+    -not $modelFlow.avatar_retarget -or
+    -not (Test-Path -LiteralPath ([string]$modelFlow.avatar_retarget)))) {
+    throw "Character model has no usable Humanoid Avatar sidecar. See $modelFlowReport"
+}
 
 $attachmentAssets = @()
 foreach ($attachment in @($profile.attachments)) {
@@ -627,6 +643,8 @@ $workspace = [ordered]@{
             fbx = Get-WorkspaceRelative $modelFlow.fbx
             blend = Get-WorkspaceRelative $modelFlow.blend
             material_properties = Get-WorkspaceRelative $modelFlow.material_properties
+            avatar_retarget = Get-WorkspaceRelative $modelFlow.avatar_retarget
+            avatar_human_bone_count = [int]$modelFlow.avatar_human_bone_count
             report = Get-WorkspaceRelative $modelFlowReport
             material_count = [int]$modelFlow.contracts.material_count
             texture_count = [int](Get-Content -LiteralPath $modelFlow.export_report -Raw -Encoding UTF8 | ConvertFrom-Json).texture_count
@@ -684,6 +702,8 @@ $workspace = [ordered]@{
         animation_paths_resolved = ($pathAudit.unknown_path_file_count -eq 0)
         animation_values_finite = ($pathAudit.nonfinite_value_file_count -eq 0)
         model_materialized = [bool]$modelFlow.contracts.reopened_blend
+        humanoid_avatar_required = $requiresHumanoidAvatar
+        humanoid_avatar_available = [bool]$modelFlow.contracts.humanoid_avatar_exported
         missing_texture_file_count = [int]$modelFlow.contracts.missing_texture_file_count
         attachment_target_count = $attachmentAssets.Count
         attachments_materialized = @($attachmentAssets).Count -eq @($profile.attachments).Count
@@ -712,6 +732,7 @@ $manifestLines = @(
     "- Model closure bundles: $(@(Get-ChildItem -LiteralPath $modelBundles -File -Filter '*.ab').Count)",
     "- Character runtime closure bundles: $(@(Get-ChildItem -LiteralPath $runtimeExternal -File -Filter '*.ab').Count)",
     "- Model materials/textures: $($modelFlow.contracts.material_count)/$((Get-Content -LiteralPath $modelFlow.export_report -Raw -Encoding UTF8 | ConvertFrom-Json).texture_count)",
+    "- Humanoid Avatar bones: $($modelFlow.avatar_human_bone_count)",
     "- Materialized attachment targets: $($attachmentAssets.Count)",
     "- Exported clips: $($animationExport.exported_clip_count)",
     "- Excluded EffectAnimation clips: $($animationExport.excluded_clip_count)",

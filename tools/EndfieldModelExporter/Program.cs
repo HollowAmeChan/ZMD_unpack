@@ -99,9 +99,19 @@ var viable = probes
     .ThenBy(probe => probe.Root.m_PathID)
     .ToArray();
 var selected = viable.FirstOrDefault();
+var avatarCandidates = objects.OfType<Avatar>()
+    .Select(ProbeAvatar)
+    .OrderByDescending(candidate => candidate.ValidHumanBoneCount)
+    .ThenByDescending(candidate => candidate.HumanDescriptionBoneCount)
+    .ThenByDescending(candidate => candidate.TosCount)
+    .ThenByDescending(candidate => candidate.SkeletonNodeCount)
+    .ThenBy(candidate => candidate.Avatar.m_Name, StringComparer.OrdinalIgnoreCase)
+    .ToArray();
+var selectedAvatar = avatarCandidates.FirstOrDefault(candidate => candidate.ValidHumanBoneCount >= 15);
 string? fbxPath = null;
 string? materialReportPath = null;
 string? materialPropertyReportPath = null;
+string? avatarRetargetPath = null;
 string[] texturePaths = [];
 string? exportError = null;
 
@@ -157,6 +167,17 @@ if (!listOnly && selected is not null)
                 .Select(material => DescribeMaterialProperties(material, output))
                 .ToArray(),
         }, jsonOptions));
+
+        if (selectedAvatar is not null)
+        {
+            avatarRetargetPath = Path.Combine(output, "avatar_retarget.json");
+            File.WriteAllText(avatarRetargetPath, JsonSerializer.Serialize(new
+            {
+                schema = "endfield-avatar-retarget-v1",
+                source = DescribeAvatarProbe(selectedAvatar),
+                avatar = DescribeAvatarData(selectedAvatar.Avatar),
+            }, jsonOptions));
+        }
     }
     catch (Exception error)
     {
@@ -166,7 +187,7 @@ if (!listOnly && selected is not null)
 
 var report = new
 {
-    schema = "endfield-model-export-v1",
+    schema = "endfield-model-export-v2",
     input,
     inputs,
     output,
@@ -179,6 +200,10 @@ var report = new
     matching_root_count = roots.Length,
     viable_root_count = viable.Length,
     selected = selected is null ? null : DescribeProbe(selected),
+    avatar_retarget = avatarRetargetPath,
+    avatar_retarget_available = avatarRetargetPath is not null && File.Exists(avatarRetargetPath),
+    selected_avatar = selectedAvatar is null ? null : DescribeAvatarProbe(selectedAvatar),
+    avatar_candidates = avatarCandidates.Select(DescribeAvatarProbe).ToArray(),
     unresolved_external_file_count = selected is null ? 0 : CollectUnresolvedExternalFiles(selected.Root).Length,
     unresolved_external_files = selected is null ? [] : CollectUnresolvedExternalFiles(selected.Root),
     material_reference_audit = selected is null ? null : DescribeMaterialReferenceAudit(selected.Root),
@@ -197,7 +222,8 @@ File.WriteAllText(reportPath, JsonSerializer.Serialize(report, jsonOptions));
 Console.WriteLine(
     $"bundles={files.Length} matching_roots={roots.Length} viable_roots={viable.Length} " +
     $"meshes={selected?.Converter?.MeshList.Count ?? 0} vertices={selected?.VertexCount ?? 0} " +
-    $"textures={texturePaths.Length} fbx={fbxPath ?? "none"} report={reportPath}");
+    $"textures={texturePaths.Length} avatar_bones={selectedAvatar?.ValidHumanBoneCount ?? 0} " +
+    $"fbx={fbxPath ?? "none"} report={reportPath}");
 if (exportError is not null)
 {
     Console.Error.WriteLine(exportError);
@@ -319,6 +345,129 @@ static object[] DescribeRenderers(GameObject root)
         }
     }
 }
+
+static AvatarProbe ProbeAvatar(Avatar avatar)
+{
+    var human = avatar.m_Avatar.m_Human;
+    return new AvatarProbe(
+        avatar,
+        human.m_HumanBoneIndex.Count(index => index >= 0),
+        human.m_Skeleton.m_Node.Count,
+        human.m_Skeleton.m_AxesArray.Count,
+        avatar.m_TOS.Count,
+        avatar.m_HumanDescription?.m_Human.Count ?? 0);
+}
+
+static object DescribeAvatarProbe(AvatarProbe probe) => new
+{
+    name = probe.Avatar.m_Name,
+    path_id = probe.Avatar.m_PathID,
+    source_asset_file = probe.Avatar.assetsFile.fileName,
+    source_bundle = probe.Avatar.assetsFile.originalPath,
+    valid_human_bone_count = probe.ValidHumanBoneCount,
+    skeleton_node_count = probe.SkeletonNodeCount,
+    axes_count = probe.AxesCount,
+    tos_count = probe.TosCount,
+    human_description_bone_count = probe.HumanDescriptionBoneCount,
+};
+
+static object DescribeAvatarData(Avatar avatar)
+{
+    var human = avatar.m_Avatar.m_Human;
+    return new
+    {
+        m_Name = avatar.m_Name,
+        m_Avatar = new
+        {
+            m_Human = new
+            {
+                m_RootX = DescribeXForm(human.m_RootX),
+                m_Skeleton = new
+                {
+                    m_Node = human.m_Skeleton.m_Node.Select(node => new
+                    {
+                        node.m_ParentId,
+                        node.m_AxesId,
+                    }).ToArray(),
+                    m_ID = human.m_Skeleton.m_ID,
+                    m_AxesArray = human.m_Skeleton.m_AxesArray.Select(axes => new
+                    {
+                        m_PreQ = DescribeVector4(axes.m_PreQ),
+                        m_PostQ = DescribeVector4(axes.m_PostQ),
+                        m_Sgn = DescribeVector(axes.m_Sgn),
+                        m_Limit = new
+                        {
+                            m_Min = DescribeVector(axes.m_Limit.m_Min),
+                            m_Max = DescribeVector(axes.m_Limit.m_Max),
+                        },
+                        axes.m_Length,
+                        axes.m_Type,
+                    }).ToArray(),
+                },
+                m_SkeletonPose = new
+                {
+                    m_X = human.m_SkeletonPose.m_X.Select(DescribeXForm).ToArray(),
+                },
+                m_LeftHand = new { human.m_LeftHand.m_HandBoneIndex },
+                m_RightHand = new { human.m_RightHand.m_HandBoneIndex },
+                human.m_HumanBoneIndex,
+                human.m_HumanBoneMass,
+                human.m_Scale,
+                human.m_ArmTwist,
+                human.m_ForeArmTwist,
+                human.m_UpperLegTwist,
+                human.m_LegTwist,
+                human.m_ArmStretch,
+                human.m_LegStretch,
+                human.m_FeetSpacing,
+                human.m_HasLeftHand,
+                human.m_HasRightHand,
+                human.m_HasTDoF,
+            },
+        },
+        m_TOS = avatar.m_TOS.ToDictionary(
+            item => item.Key.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            item => item.Value),
+        m_HumanDescription = avatar.m_HumanDescription is null ? null : new
+        {
+            m_Human = avatar.m_HumanDescription.m_Human.Select(bone => new
+            {
+                bone.m_BoneName,
+                bone.m_HumanName,
+            }).ToArray(),
+        },
+    };
+}
+
+static object DescribeXForm(XForm value) => new
+{
+    t = DescribeVector(value.t),
+    q = DescribeQuaternion(value.q),
+    s = DescribeVector(value.s),
+};
+
+static object DescribeVector4(Vector4 value) => new
+{
+    x = value.X,
+    y = value.Y,
+    z = value.Z,
+    w = value.W,
+};
+
+static object DescribeQuaternion(Quaternion value) => new
+{
+    x = value.X,
+    y = value.Y,
+    z = value.Z,
+    w = value.W,
+};
+
+static object DescribeVector(object value) => value switch
+{
+    Vector3 vector => new { x = vector.X, y = vector.Y, z = vector.Z, w = 0.0f },
+    Vector4 vector => new { x = vector.X, y = vector.Y, z = vector.Z, w = vector.W },
+    _ => throw new InvalidOperationException($"Unsupported Avatar vector type: {value.GetType().Name}"),
+};
 
 static Material[] CollectResolvedMaterials(GameObject root)
 {
@@ -649,3 +798,11 @@ sealed record CandidateProbe(GameObject Root, ModelConverter? Converter, string 
 {
     public int VertexCount => Converter?.MeshList.Sum(mesh => mesh.VertexList?.Count ?? 0) ?? 0;
 }
+
+sealed record AvatarProbe(
+    Avatar Avatar,
+    int ValidHumanBoneCount,
+    int SkeletonNodeCount,
+    int AxesCount,
+    int TosCount,
+    int HumanDescriptionBoneCount);

@@ -125,19 +125,24 @@ if ($audit.schema -ne 'blender-material-project-audit-v1' -or
 
 $flowReport = [IO.Path]::GetFullPath((Join-Path $output 'materialized_flow_report.json'))
 $flow = [ordered]@{
-    schema = 'endfield-model-materialized-flow-v1'
+    schema = 'endfield-model-materialized-flow-v3'
     root_name = $RootName
     path_id = if ($PSBoundParameters.ContainsKey('PathId')) { $PathId } else { $null }
     export_report = $exportReport
     validation_report = $validationReport
     fbx = $export.fbx
     material_properties = $export.material_properties_report
+    avatar_retarget = $export.avatar_retarget
+    avatar_human_bone_count = if ($export.selected_avatar) {
+        [int]$export.selected_avatar.valid_human_bone_count
+    } else { 0 }
     blend = $blendPath
     final_blend_audit = $auditReport
     final_blend_sha256 = $audit.blend_sha256
     contracts = [ordered]@{
         model_exported = $true
         textures_exported = ($export.texture_count -gt 0)
+        humanoid_avatar_exported = [bool]$export.avatar_retarget_available
         material_schema = $validation.material_integration.schema
         configured_material_count = $validation.material_integration.configured_material_count
         material_count = $validation.material_count

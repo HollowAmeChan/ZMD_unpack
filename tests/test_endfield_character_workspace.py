@@ -113,6 +113,8 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
             self.assertEqual(result.animations[0].target_id, "body")
             self.assertEqual(result.attachments[0].id, "widget")
             self.assertEqual(result.material_count, 3)
+            self.assertIsNone(result.avatar_retarget)
+            self.assertEqual(result.avatar_human_bone_count, 0)
             self.assertEqual(result.runtime_bundle_count, 4)
             self.assertEqual(result.excluded_effect_clip_count, 0)
             self.assertEqual(result.component_type_counts, (
@@ -146,6 +148,27 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
 
             self.assertEqual([record.name for record in result.animations], ["A_test"])
             self.assertEqual(result.excluded_effect_clip_count, 1)
+
+    def test_loads_avatar_retarget_sidecar(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            workspace = self.make_workspace(root)
+            avatar = root / "assets/model/avatar_retarget.json"
+            avatar.write_text(json.dumps({
+                "schema": "endfield-avatar-retarget-v1",
+                "source": {"valid_human_bone_count": 25},
+                "avatar": {"m_Avatar": {"m_Human": {}}},
+            }), encoding="utf-8")
+            document = json.loads(workspace.read_text(encoding="utf-8"))
+            document["assets"]["model"]["avatar_retarget"] = (
+                "assets/model/avatar_retarget.json"
+            )
+            workspace.write_text(json.dumps(document), encoding="utf-8")
+
+            result = MODULE.load_workspace(workspace)
+
+            self.assertEqual(result.avatar_retarget, avatar.resolve())
+            self.assertEqual(result.avatar_human_bone_count, 25)
 
     def test_maps_attachment_animation_prefix_to_target(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -231,6 +254,7 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
             self.assertEqual(plan["schema"], "endfield-character-extraction-plan-v1")
             self.assertEqual(plan["profile_source"], str(profile.resolve()))
             self.assertFalse(plan["batch_action_blends"])
+            self.assertTrue(plan["model"]["require_humanoid_avatar"])
             self.assertEqual(
                 plan["animation_selection"]["exclude_regex"],
                 "(?i)^(?:A_fx_|P_)",

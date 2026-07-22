@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Endfield Character Workspace",
     "author": "Local research workflow",
-    "version": (0, 3, 0),
+    "version": (0, 4, 0),
     "blender": (4, 4, 0),
     "location": "View3D > Sidebar > Endfield",
     "description": "Open one extracted character and load animations on demand",
@@ -19,6 +19,7 @@ from .workspace import (
     ANIMATION_CATEGORY_LABELS,
     WorkspaceError,
     find_importer_root,
+    load_avatar_sidecar,
     load_workspace,
 )
 
@@ -160,8 +161,10 @@ class ENDFIELD_OT_OpenAnimationTarget(Operator):
         return {"FINISHED"}
 
 
-def _anchored_maps(armature, prefab_importer):
+def _anchored_maps(armature, prefab_importer, avatar_retarget=None):
     maps = prefab_importer._maps_from_armature(armature)
+    source_nodes = maps["nodes"]
+    nodes = {}
     paths = {}
     for bone in armature.data.bones:
         names = []
@@ -169,12 +172,32 @@ def _anchored_maps(armature, prefab_importer):
         while cursor is not None:
             names.append(cursor.name)
             cursor = cursor.parent
-        path = "Root/" + "/".join(reversed(names))
-        paths[path] = bone.name
-        node = maps["nodes"].get(bone.name)
-        if node is not None:
-            node.path = path
+        chain = list(reversed(names))
+        aliases = {"/".join(chain[index:]) for index in range(len(chain))}
+        aliases.update(
+            "Root/" + alias for alias in tuple(aliases) if not alias.startswith("Root/")
+        )
+        source = source_nodes.get(bone.name)
+        if source is None:
+            continue
+        for alias in sorted(aliases, key=lambda value: (-value.count("/"), value)):
+            if alias in paths:
+                continue
+            node = type(source)()
+            node.path = alias
+            node.local = source.local
+            nodes[f"{bone.name}@{alias}"] = node
+            paths[alias] = bone.name
+    maps["nodes"] = nodes
     maps["path_to_bone"] = paths
+    if avatar_retarget is not None:
+        avatar_file = load_avatar_sidecar(avatar_retarget)
+        retargeter = prefab_importer._retargeter_from_avatar_file(
+            avatar_file, maps["path_to_bone"]
+        )
+        if retargeter is None:
+            raise WorkspaceError("Avatar sidecar does not map onto the materialized armature")
+        maps["retargeter"] = retargeter
     return maps
 
 
@@ -204,12 +227,20 @@ class ENDFIELD_OT_LoadAnimation(Operator):
             if not armatures:
                 raise WorkspaceError("Open the workspace materialized model first")
             armature = max(armatures, key=lambda obj: len(obj.data.bones))
-            maps = _anchored_maps(armature, prefab_importer)
+            avatar_retarget = (
+                workspace.avatar_retarget if record.target_id == "body" else None
+            )
+            maps = _anchored_maps(armature, prefab_importer, avatar_retarget)
             clip = prefab_importer._load_clip_fast(str(record.source))
             if clip is None:
                 raise WorkspaceError("RuriRipperImporter could not parse the selected clip")
             transform_channels = sum(len(group) for group in clip.transform_channel_lists())
-            if transform_channels == 0:
+            is_humanoid = prefab_importer.clip_is_humanoid(clip)
+            if is_humanoid and record.target_id == "body" and maps.get("retargeter") is None:
+                raise WorkspaceError(
+                    "The selected Humanoid clip needs the character Avatar sidecar; body motion would be dropped"
+                )
+            if transform_channels == 0 and not clip.floats:
                 raise WorkspaceError(
                     "The selected clip has no Transform channels; it needs its accessory or float target"
                 )
@@ -224,7 +255,16 @@ class ENDFIELD_OT_LoadAnimation(Operator):
             context.scene.frame_start = 0
             context.scene.frame_end = max(0, frame_count - 1)
             context.scene.frame_set(0)
-            state.status = f"Loaded {record.name}: {frame_count} frames, {match_ratio:.1%} path match"
+            humanoid_bones = (
+                len(maps["retargeter"].bone_targets())
+                if is_humanoid and maps.get("retargeter") is not None
+                else 0
+            )
+            status_suffix = f", {humanoid_bones} HumanBones" if humanoid_bones else ""
+            state.status = (
+                f"Loaded {record.name}: {frame_count} frames, "
+                f"{match_ratio:.1%} path match{status_suffix}"
+            )
         except (WorkspaceError, ValueError, IndexError, ImportError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -255,6 +295,10 @@ class ENDFIELD_PT_CharacterWorkspace(Panel):
             layout.label(
                 text=f"Model: {workspace.material_count} materials, {workspace.texture_count} textures",
                 icon="MATERIAL",
+            )
+            layout.label(
+                text=f"Avatar: {workspace.avatar_human_bone_count} HumanBones",
+                icon="ARMATURE_DATA",
             )
             resolved = workspace.character_unresolved_reference_count
             reference_text = "not audited" if resolved is None else str(resolved)

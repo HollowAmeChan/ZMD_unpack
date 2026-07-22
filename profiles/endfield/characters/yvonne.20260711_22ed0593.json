@@ -24,6 +24,7 @@
   "model": {
     "root_name": "chr_0017_yvonne_uimodel",
     "path_id": 9040000568069456470,
+    "require_humanoid_avatar": true,
     "bundle_seeds": [
       "8d09437156f2f65a657ab576.ab"
     ]

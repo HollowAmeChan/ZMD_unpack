@@ -69,7 +69,9 @@
 - `EndfieldModelExporter/` 与 `../scripts/export_endfield_model.ps1`：跨 Bundle 查找精确 GameObject 根，优先走
   Animator/Avatar 优化层级，Avatar 未闭合时显式退回直接 Transform 层级；按顶点数选择候选并导出带 skin、
   blend shape、全节点和 PNG 贴图的 FBX，同时写出渲染器 Mesh/Material PPtr、缺失 CAB、`materials.json` 及
-  `material_properties.json`。后者保留 Unity `m_TexEnvs` 原始槽名、纹理 PPtr/解析路径、scale/offset、全部
+  `material_properties.json`。v2 还会审计闭包内全部 Avatar，避开 Animator 可能引用的空 `genericAvatar`，按有效
+  HumanBone/骨架/Axes/TOS 完整度选择候选并写出最小 `avatar_retarget.json`，供 Blender 重建 Humanoid muscle。
+  材质报告保留 Unity `m_TexEnvs` 原始槽名、纹理 PPtr/解析路径、scale/offset、全部
   int/float/color、Shader PPtr、HGRP Shader 名称/属性契约和 metadata-only 尾段状态；主报告另行统计
   Material -> Texture/Shader 的深层引用解析状态及完整/metadata-only Shader 数。
   导出器支持多个 Bundle 目录并按 basename 去重，使 Profile 声明的附件 manifest 闭包可以独立物化为 FBX/Blend。
@@ -91,10 +93,12 @@
 - `../blender_addons/endfield_character_workspace/`：最小 Blender 4.4+ 插件。打开工作区的材质化模型后，通过 Sidebar 的
   `Endfield` 面板按 Body/Secondary/Attachment 类别和名称筛选并加载单条角色动画，同时显示被排除的 EffectAnimation 数、runtime closure、
   Timeline、MC1 cloth/collider 和 LookAtIK 摘要；它复用 RuriRipperImporter 的磁盘快路径和骨架路径匹配门禁，拒绝外部骨架或
-  float-only 片段强行套到主体模型。Profile 动作前缀命中附件时，`Open Target` 自动打开对应附件 Blend；否则打开主体模型。
+  float-only 片段强行套到主体模型。主体 Humanoid Clip 必须成功加载工作区 Avatar sidecar 才能构建 Action，避免只播放辅助
+  Transform 骨而静默丢失主体 muscle；材质化 FBX 的祖先后缀与 `Root/` 路径别名会同时参与实际 FCurve 写入。
+  Profile 动作前缀命中附件时，`Open Target` 自动打开对应附件 Blend；否则打开主体模型。
   `../scripts/validate_endfield_workspace_addon.ps1` 提供无头注册回归。
   该验证器也可传入 `-WorkspacePath` 与 `-AnimationName`，实际打开工作区模型并构建一个 Action；成功报告记录 Blender 版本、
-  骨架数、Action 数、帧范围和路径匹配状态。
+  骨架数、Action/Fcurve 数、帧范围、路径匹配状态及实际写入的 Avatar HumanBone 数；空 Action 会直接失败。
 - `../validation/EndfieldAnimationValidator/` 与 `../scripts/validate_endfield_unity_import.ps1`：用真实 Unity Editor
   批处理导入代表性 `.anim`，枚举组件级绑定和全部 key，审计未知路径与非有限值；样本、Library、Packages 和日志不提交。
 - `../validation/BlenderAnimationValidator/validate_endfield_animations.py` 与

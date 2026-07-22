@@ -40,6 +40,9 @@
 - `EndfieldAnimationGraph/` 与 `../scripts/audit_endfield_animation_graph.ps1`：以 `CAB:PathID` 建立 AnimationClip、
   AnimatorController、Animator、AssetBundle 容器和 MonoBehaviour 的跨 Bundle 引用图；从角色 clip 反向遍历
   AnimationPlayableAsset、Track、Timeline/业务资产直到闭包稳定，并把未解析外部 PPtr 单独计数。
+- `EndfieldRootMotionAudit/` 与 `../scripts/audit_endfield_root_motion.ps1`：把 `RootMotionBufferData` 作为标量 ACL
+  逐帧解码，同时保留原始 `.acl`；只有同时满足 28 轨、`m_IndexArray` 连续映射和序列化轨数一致时，才命名为
+  Motion/Root/左右脚 humanoid 通道，7/21 轨按 raw-only sidecar 保存。
 - `../scripts/inventory_unity_animations.py`：从已有 Unity 工程或样本目录读取 `.anim` 的 `m_Name`，生成去重、重复名和
   来源路径清单。
 - `../scripts/map_character_animation_bundles.py`：把角色字符串命中报告与旧样本动画名对照，按 UnityFS 共享前缀后的

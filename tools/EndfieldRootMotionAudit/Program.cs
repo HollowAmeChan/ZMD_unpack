@@ -1,0 +1,284 @@
+using AnimeStudio;
+using Ruri.ACL;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+var options = ParseOptions(args);
+if (!options.TryGetValue("input", out var input) ||
+    !options.TryGetValue("output", out var outputPath) ||
+    !options.TryGetValue("report", out var reportPath))
+{
+    Console.Error.WriteLine(
+        "Usage: EndfieldRootMotionAudit --input <bundle-dir> --output <sidecar-dir> " +
+        "--report <json> [--clip-regex <pattern>]");
+    return 2;
+}
+
+var clipPattern = options.GetValueOrDefault("clip-regex", "(?i)yvonne");
+var clipRegex = new Regex(clipPattern, RegexOptions.CultureInvariant);
+input = Path.GetFullPath(input);
+outputPath = Path.GetFullPath(outputPath);
+reportPath = Path.GetFullPath(reportPath);
+var files = Directory.Exists(input)
+    ? Directory.GetFiles(input, "*.ab", SearchOption.AllDirectories).OrderBy(path => path).ToArray()
+    : new[] { input };
+if (files.Length == 0)
+{
+    Console.Error.WriteLine($"No .ab files found under {input}");
+    return 2;
+}
+
+var manager = new AssetsManager
+{
+    Game = GameManager.GetGame(GameType.ArknightsEndfield),
+    Silent = true,
+    SkipProcess = false,
+};
+manager.LoadFiles(files);
+var clips = manager.assetsFileList
+    .SelectMany(file => file.Objects)
+    .OfType<AnimationClip>()
+    .Where(clip => clipRegex.IsMatch(clip.m_Name))
+    .ToArray();
+Directory.CreateDirectory(outputPath);
+
+var exports = new List<ClipReport>();
+foreach (var clip in clips)
+{
+    var buffer = clip.m_AclCompressedBuffer;
+    var data = buffer?.RootMotionBufferData ?? [];
+    if (data.Length == 0)
+    {
+        exports.Add(new ClipReport(
+            clip.m_Name,
+            clip.m_PathID,
+            clip.assetsFile.fileName,
+            clip.assetsFile.originalPath,
+            0,
+            buffer?.RootTrackCount ?? 0,
+            buffer?.RootPosIndex ?? ushort.MaxValue,
+            buffer?.RootRotIndex ?? ushort.MaxValue,
+            buffer?.RootScaleIndex ?? ushort.MaxValue,
+            false,
+            null,
+            0,
+            false,
+            false,
+            0,
+            0,
+            0,
+            null,
+            null,
+            "empty"));
+        continue;
+    }
+
+    var decoder = new AclFloatDecompressor(data);
+    var indexPrefix = clip.m_MuscleClip?.m_IndexArray?
+        .Take(RootMotionSchema.HumanoidTrackNames.Length)
+        .ToArray() ?? [];
+    var indexPrefixMapped = indexPrefix.Length == RootMotionSchema.HumanoidTrackNames.Length &&
+        indexPrefix.All(index => index >= 0) &&
+        indexPrefix.Select((value, index) => value - index).Distinct().Count() == 1;
+    var trackCountMatchesSerialized = decoder.NumTracks == buffer!.RootTrackCount;
+    var layout = decoder.NumTracks == RootMotionSchema.HumanoidTrackNames.Length &&
+        indexPrefixMapped && trackCountMatchesSerialized
+        ? "endfield-humanoid-motion-root-feet-v1"
+        : "unresolved-raw-track-order";
+    var sampleRate = clip.m_SampleRate > 0 ? clip.m_SampleRate : 60.0f;
+    var frameCount = decoder.IsValid
+        ? checked((int)MathF.Round(decoder.Duration * sampleRate) + 1)
+        : 0;
+    var frames = new List<FrameRecord>(frameCount);
+    var sampleFailures = 0;
+    var nonFiniteValues = 0;
+    double maxQuaternionNormError = 0;
+    for (var frameIndex = 0; frameIndex < frameCount; frameIndex++)
+    {
+        var time = Math.Min(frameIndex / sampleRate, decoder.Duration);
+        if (!decoder.Sample(time, out var values) || values is null)
+        {
+            sampleFailures++;
+            continue;
+        }
+        nonFiniteValues += values.Count(value => !float.IsFinite(value));
+        if (values.Length == RootMotionSchema.HumanoidTrackNames.Length)
+        {
+            foreach (var start in new[] { 3, 10, 17, 24 })
+            {
+                var norm = Math.Sqrt(
+                    values[start] * values[start] +
+                    values[start + 1] * values[start + 1] +
+                    values[start + 2] * values[start + 2] +
+                    values[start + 3] * values[start + 3]);
+                maxQuaternionNormError = Math.Max(maxQuaternionNormError, Math.Abs(norm - 1.0));
+            }
+        }
+        frames.Add(new FrameRecord(frameIndex, time, values));
+    }
+
+    var baseName = SanitizeFileName($"{clip.m_Name}_{clip.m_PathID}");
+    var rawPath = Path.Combine(outputPath, baseName + ".rootmotion.acl");
+    var sidecarPath = Path.Combine(outputPath, baseName + ".rootmotion.json");
+    File.WriteAllBytes(rawPath, data);
+    var sidecar = new
+    {
+        schema = "endfield-root-motion-sidecar-v1",
+        clip = new
+        {
+            clip.m_Name,
+            clip.m_PathID,
+            source_asset_file = clip.assetsFile.fileName,
+            source_bundle = clip.assetsFile.originalPath,
+        },
+        layout,
+        semantic_status = layout.StartsWith("endfield-humanoid", StringComparison.Ordinal)
+            ? "mapped"
+            : "raw-only",
+        track_names = layout.StartsWith("endfield-humanoid", StringComparison.Ordinal)
+            ? RootMotionSchema.HumanoidTrackNames
+            : Enumerable.Range(0, checked((int)decoder.NumTracks)).Select(index => $"raw_track_{index}").ToArray(),
+        root_indices = new
+        {
+            buffer!.RootPosIndex,
+            buffer.RootRotIndex,
+            buffer.RootScaleIndex,
+        },
+        mapping_evidence = new
+        {
+            index_prefix_mapped = indexPrefixMapped,
+            index_prefix_first = indexPrefix.FirstOrDefault(-1),
+            index_prefix_last = indexPrefix.LastOrDefault(-1),
+            track_count_matches_serialized = trackCountMatchesSerialized,
+        },
+        sample_rate = sampleRate,
+        decoder_duration = decoder.Duration,
+        decoder_track_count = decoder.NumTracks,
+        serialized_root_track_count = buffer!.RootTrackCount,
+        frames,
+    };
+    File.WriteAllText(sidecarPath, JsonSerializer.Serialize(sidecar, RootMotionSchema.JsonOptions));
+    exports.Add(new ClipReport(
+        clip.m_Name,
+        clip.m_PathID,
+        clip.assetsFile.fileName,
+        clip.assetsFile.originalPath,
+        data.Length,
+        buffer.RootTrackCount,
+        buffer.RootPosIndex,
+        buffer.RootRotIndex,
+        buffer.RootScaleIndex,
+        decoder.IsValid,
+        decoder.IsValid ? decoder.Duration : null,
+        checked((int)decoder.NumTracks),
+        indexPrefixMapped,
+        trackCountMatchesSerialized,
+        frameCount,
+        sampleFailures,
+        nonFiniteValues,
+        layout,
+        maxQuaternionNormError,
+        sampleFailures == 0 && nonFiniteValues == 0 ? "exported" : "invalid-samples",
+        rawPath,
+        sidecarPath));
+}
+
+var nonEmpty = exports.Where(item => item.RootMotionBytes > 0).ToArray();
+var report = new
+{
+    input,
+    output = outputPath,
+    clip_regex = clipPattern,
+    bundle_file_count = files.Length,
+    loaded_asset_file_count = manager.assetsFileList.Count,
+    selected_clip_count = clips.Length,
+    nonempty_root_motion_clip_count = nonEmpty.Length,
+    empty_root_motion_clip_count = exports.Count - nonEmpty.Length,
+    valid_scalar_acl_count = nonEmpty.Count(item => item.DecoderValid),
+    mapped_humanoid_layout_count = nonEmpty.Count(item => item.Layout == "endfield-humanoid-motion-root-feet-v1"),
+    raw_only_layout_count = nonEmpty.Count(item => item.Layout == "unresolved-raw-track-order"),
+    mapped_index_prefix_count = nonEmpty.Count(item => item.IndexPrefixMapped),
+    serialized_track_mismatch_count = nonEmpty.Count(item => !item.TrackCountMatchesSerialized),
+    sample_failure_count = exports.Sum(item => item.SampleFailures),
+    nonfinite_value_count = exports.Sum(item => item.NonFiniteValues),
+    root_track_count_histogram = nonEmpty
+        .GroupBy(item => item.DecoderTrackCount)
+        .OrderBy(group => group.Key)
+        .ToDictionary(group => group.Key.ToString(), group => group.Count()),
+    root_index_histogram = nonEmpty
+        .GroupBy(item => $"{item.RootPosIndex}/{item.RootRotIndex}/{item.RootScaleIndex}")
+        .OrderBy(group => group.Key)
+        .ToDictionary(group => group.Key, group => group.Count()),
+    exports,
+};
+Directory.CreateDirectory(Path.GetDirectoryName(reportPath)!);
+File.WriteAllText(reportPath, JsonSerializer.Serialize(report, RootMotionSchema.JsonOptions));
+Console.WriteLine(
+    $"clips={clips.Length} root={nonEmpty.Length} mapped28={report.mapped_humanoid_layout_count} " +
+    $"raw={report.raw_only_layout_count} failures={report.sample_failure_count} " +
+    $"nonfinite={report.nonfinite_value_count} report={reportPath}");
+return report.sample_failure_count == 0 && report.nonfinite_value_count == 0 ? 0 : 1;
+
+static string SanitizeFileName(string value)
+{
+    foreach (var invalid in Path.GetInvalidFileNameChars())
+        value = value.Replace(invalid, '_');
+    return value;
+}
+
+static Dictionary<string, string> ParseOptions(string[] values)
+{
+    var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    for (var index = 0; index + 1 < values.Length; index += 2)
+    {
+        if (values[index].StartsWith("--", StringComparison.Ordinal))
+            result[values[index][2..]] = values[index + 1];
+    }
+    return result;
+}
+
+record FrameRecord(int Frame, float Time, float[] Values);
+record ClipReport(
+    string Name,
+    long PathId,
+    string SourceAssetFile,
+    string SourceBundle,
+    int RootMotionBytes,
+    ushort RootTrackCount,
+    ushort RootPosIndex,
+    ushort RootRotIndex,
+    ushort RootScaleIndex,
+    bool DecoderValid,
+    float? DecoderDuration,
+    int DecoderTrackCount,
+    bool IndexPrefixMapped,
+    bool TrackCountMatchesSerialized,
+    int FrameCount,
+    int SampleFailures,
+    int NonFiniteValues,
+    string? Layout,
+    double? MaxQuaternionNormError,
+    string Status,
+    string? RawOutput = null,
+    string? SidecarOutput = null);
+
+static class RootMotionSchema
+{
+    public static readonly string[] HumanoidTrackNames =
+    [
+        "MotionT.x", "MotionT.y", "MotionT.z",
+        "MotionQ.x", "MotionQ.y", "MotionQ.z", "MotionQ.w",
+        "RootT.x", "RootT.y", "RootT.z",
+        "RootQ.x", "RootQ.y", "RootQ.z", "RootQ.w",
+        "LeftFootT.x", "LeftFootT.y", "LeftFootT.z",
+        "LeftFootQ.x", "LeftFootQ.y", "LeftFootQ.z", "LeftFootQ.w",
+        "RightFootT.x", "RightFootT.y", "RightFootT.z",
+        "RightFootQ.x", "RightFootQ.y", "RightFootQ.z", "RightFootQ.w",
+    ];
+
+    public static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+    };
+}

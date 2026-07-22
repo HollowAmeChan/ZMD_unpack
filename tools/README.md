@@ -10,7 +10,13 @@
 - `../scripts/endfield_vfs.py`：带单元测试的 VFS v4 解析/解密工具。
 - `../scripts/list_vfs_entries.py`：只读 BLC 索引，按路径和大小选择 Bundle/动画候选，不读取 CHK payload。
 - `../scripts/find_vfs_bundle_strings.py`：在 CHK 中搜索字符串并按 BLC offset 精确映射回逻辑 Bundle 记录。
-- `../scripts/extract_vfs_files.py`：按逻辑路径/显式 basename 精确提取 VFS 文件，并校验解密后 MD5。
+- `../scripts/extract_vfs_files.py`：按逻辑路径/显式 basename 精确提取 VFS 文件，并校验解密后 MD5；支持
+  `--all-groups --require-all` 一次遍历全部 VFS group，并在任一请求未命中时失败。
+- `../scripts/endfield_manifest.py` 与 `../scripts/query_endfield_manifest.py`：严格解析 Brotli 解压后的
+  `manifest.hgmmap` 头部、三个索引段、固定 0x30 字节 Bundle 表和共享 RefValue 数据，按精确 Bundle 名输出
+  传递依赖/直接依赖/反向直接依赖 JSON，以及可直接交给 VFS 提取器的路径清单。
+- `../scripts/extract_endfield_manifest_closure.ps1`：把 ManifestProbe 解压、Bundle 依赖查询和全部 VFS group 精确
+  提取收成单一入口，默认使用传递依赖并强制全部请求命中。
 - `../scripts/select_vfs_string_hit_candidates.py`：把字符串命中 JSON 按逻辑路径稳定去重，输出可直接交给
   `extract_vfs_files.py` 的精确路径清单和候选计数/体积报告。
 - `../scripts/probe_inner_bundle.py`：对自定义内层 `.ab` 输出签名、CAB 和资源字符串报告。
@@ -50,7 +56,9 @@
   字符串候选从“引用者”与“目标资产承载包”中区分出来。
 - `EndfieldModelExporter/` 与 `../scripts/export_endfield_model.ps1`：跨 Bundle 查找精确 GameObject 根，优先走
   Animator/Avatar 优化层级，Avatar 未闭合时显式退回直接 Transform 层级；按顶点数选择候选并导出带 skin、
-  blend shape、全节点和 PNG 贴图的 FBX，同时写出渲染器 Mesh/Material PPtr、缺失 CAB 和材料 JSON 审计。
+  blend shape、全节点和 PNG 贴图的 FBX，同时写出渲染器 Mesh/Material PPtr、缺失 CAB、`materials.json` 及
+  `material_properties.json`。后者保留 Unity `m_TexEnvs` 原始槽名、纹理 PPtr/解析路径、scale/offset、全部
+  int/float/color 和 Shader PPtr；主报告另行统计 Material -> Texture/Shader 的深层引用解析状态。
 - `../validation/EndfieldAnimationValidator/` 与 `../scripts/validate_endfield_unity_import.ps1`：用真实 Unity Editor
   批处理导入代表性 `.anim`，枚举组件级绑定和全部 key，审计未知路径与非有限值；样本、Library、Packages 和日志不提交。
 - `../validation/BlenderAnimationValidator/validate_endfield_animations.py` 与
@@ -59,9 +67,12 @@
 - `../validation/BlenderAnimationValidator/validate_endfield_retarget.py` 与
   `../scripts/validate_endfield_blender_retarget.ps1`：把当前 `.anim` 应用到外部现成 FBX，显式修复
   `Root/<祖先骨链>` 锚点，比较 0 帧/中间帧并保存 `.blend`；报告会列出旧模型缺少的目标骨和未测试的 Avatar/shape-key 面。
+  可选读取 `materials.json` 或 `material_properties.json`，生成同时含审计预览材质与 Action 的组合 `.blend`。
 - `../validation/BlenderModelValidator/validate_endfield_model.py` 与
   `../scripts/validate_endfield_blender_model.ps1`：在 Blender 5.1 的空场景中实际导入当前 FBX，核对网格、顶点、
-  面、UV、骨架、骨骼、shape key、材质、图像和有限包围盒，并保存可复查 `.blend`。
+  面、UV、骨架、骨骼、shape key、材质、图像和有限包围盒，并保存可复查 `.blend`。旧 `materials.json` 继续使用
+  文件名启发式；`material_properties.json` 则按原始 `_BaseMap`、`_BumpMap`/`_SplitNormalMap`、
+  `_MetallicGlossMap` 及对应启用开关保守连接，其余游戏专用槽作为具名、未连接的审计图像节点保留。
 - `../scripts/inventory_unity_animations.py`：从已有 Unity 工程或样本目录读取 `.anim` 的 `m_Name`，生成去重、重复名和
   来源路径清单。
 - `../scripts/map_character_animation_bundles.py`：把角色字符串命中报告与旧样本动画名对照，按 UnityFS 共享前缀后的

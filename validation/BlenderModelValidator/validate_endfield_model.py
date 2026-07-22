@@ -11,6 +11,7 @@ def parse_args():
     parser.add_argument("--fbx", required=True)
     parser.add_argument("--report", required=True)
     parser.add_argument("--blend-output", required=True)
+    parser.add_argument("--materials-report")
     return parser.parse_args(raw)
 
 
@@ -18,6 +19,262 @@ def import_fbx(bpy, path):
     if hasattr(bpy.ops.wm, "fbx_import"):
         return bpy.ops.wm.fbx_import(filepath=path)
     return bpy.ops.import_scene.fbx(filepath=path)
+
+
+def texture_name(entry):
+    return (
+        entry.get("texture_name")
+        or entry.get("Name")
+        or entry.get("name")
+    )
+
+
+def texture_slot(entry):
+    return entry.get("slot")
+
+
+def property_value(entries, name, default=None):
+    for entry in entries or []:
+        if entry.get("name") == name:
+            return entry.get("value")
+    return default
+
+
+def choose_base_color(entries):
+    slotted = [
+        texture_name(entry)
+        for entry in entries
+        if texture_slot(entry) == "_BaseMap" and texture_name(entry)
+    ]
+    if slotted:
+        return slotted[0]
+    candidates = []
+    for entry in entries:
+        name = texture_name(entry)
+        if not name or not name.casefold().endswith("_d.png"):
+            continue
+        lowered = name.casefold()
+        if any(token in lowered for token in ("_lut_", "matcap", "atlas")):
+            continue
+        score = (
+            0 if "yvonne" in lowered else 1,
+            0 if "common" not in lowered else 1,
+            name.casefold(),
+        )
+        candidates.append((score, name))
+    return min(candidates)[1] if candidates else None
+
+
+def choose_normal(entries):
+    for slot in ("_BumpMap", "_SplitNormalMap"):
+        slotted = [
+            texture_name(entry)
+            for entry in entries
+            if texture_slot(entry) == slot and texture_name(entry)
+        ]
+        if slotted:
+            return slotted[0]
+    candidates = []
+    for entry in entries:
+        name = texture_name(entry)
+        if not name:
+            continue
+        lowered = name.casefold()
+        destination = entry.get("Dest", entry.get("dest"))
+        if destination == 3 or lowered.endswith(("_n.png", "_hn.png")):
+            score = (
+                0 if lowered.endswith("_n.png") else 1,
+                0 if "yvonne" in lowered else 1,
+                name.casefold(),
+            )
+            candidates.append((score, name))
+    return min(candidates)[1] if candidates else None
+
+
+def texture_path(texture_dir, entry):
+    explicit = entry.get("exported_png")
+    if explicit:
+        return os.path.abspath(explicit)
+    name = texture_name(entry)
+    return os.path.join(texture_dir, name) if name else None
+
+
+def load_texture(bpy, path, colorspace):
+    if not path:
+        return None
+    if not os.path.isfile(path):
+        return None
+    image = bpy.data.images.load(path, check_existing=True)
+    try:
+        image.colorspace_settings.name = colorspace
+    except TypeError:
+        pass
+    return image
+
+
+def link_preview_texture(nodes, links, principled, image, slot, location):
+    image_node = nodes.new("ShaderNodeTexImage")
+    image_node.name = f"Endfield {slot}: {image.name}"
+    image_node.label = f"Endfield preview: {slot} ({image.name})"
+    image_node.image = image
+    image_node.location = location
+
+    if slot == "_BaseMap":
+        links.new(image_node.outputs["Color"], principled.inputs["Base Color"])
+        return "base_color"
+    if slot in ("_BumpMap", "_SplitNormalMap"):
+        normal_node = nodes.new("ShaderNodeNormalMap")
+        normal_node.name = f"Endfield Normal Map: {image.name}"
+        normal_node.label = f"Endfield preview: {slot} Normal Map"
+        normal_node.location = (location[0] + 280, location[1])
+        links.new(image_node.outputs["Color"], normal_node.inputs["Color"])
+        links.new(normal_node.outputs["Normal"], principled.inputs["Normal"])
+        return "normal"
+    if slot == "_EmissionMap":
+        links.new(image_node.outputs["Color"], principled.inputs["Emission Color"])
+        return "emission"
+    if slot == "_MetallicGlossMap":
+        separate = nodes.new("ShaderNodeSeparateColor")
+        separate.name = f"Endfield Metallic/Smoothness Split: {image.name}"
+        separate.label = "Endfield preview: Metallic(R), Smoothness(A)"
+        separate.location = (location[0] + 280, location[1])
+        invert = nodes.new("ShaderNodeMath")
+        invert.operation = "SUBTRACT"
+        invert.inputs[0].default_value = 1.0
+        invert.name = f"Endfield Roughness: {image.name}"
+        invert.label = "Endfield preview: Roughness = 1 - A"
+        invert.location = (location[0] + 500, location[1] - 80)
+        links.new(image_node.outputs["Color"], separate.inputs["Color"])
+        links.new(separate.outputs["Red"], principled.inputs["Metallic"])
+        links.new(image_node.outputs["Alpha"], invert.inputs[1])
+        links.new(invert.outputs[0], principled.inputs["Roughness"])
+        return "metallic_smoothness"
+    return None
+
+
+def should_connect_slot(slot, name, selected_base, selected_normal, use_emission, use_metallic):
+    if slot == "_BaseMap":
+        return name == selected_base
+    if slot in ("_BumpMap", "_SplitNormalMap"):
+        return name == selected_normal
+    if slot == "_EmissionMap":
+        return use_emission
+    if slot == "_MetallicGlossMap":
+        return use_metallic
+    return False
+
+
+def integrate_materials(bpy, materials_report):
+    report_path = os.path.abspath(materials_report)
+    with open(report_path, "r", encoding="utf-8-sig") as stream:
+        payload = json.load(stream)
+    schema = payload.get("schema") if isinstance(payload, dict) else None
+    definitions = payload.get("materials", []) if isinstance(payload, dict) else payload
+    texture_dir = os.path.dirname(report_path)
+    results = []
+    for definition in definitions:
+        material_name = definition.get("Name") or definition.get("name")
+        entries = definition.get("texture_slots") or definition.get("textures") or []
+        nonempty_entries = [
+            entry
+            for entry in entries
+            if texture_name(entry)
+            and (
+                entry.get("texture") is None
+                or entry.get("texture", {}).get("path_id", 0) != 0
+            )
+        ]
+        material = bpy.data.materials.get(material_name)
+        result = {
+            "material": material_name,
+            "found": material is not None,
+            "base_color": choose_base_color(entries),
+            "normal": choose_normal(entries),
+            "connected": [],
+            "loaded_unconnected": [],
+            "missing_files": [],
+        }
+        if material is None:
+            results.append(result)
+            continue
+        material.use_nodes = True
+        nodes = material.node_tree.nodes
+        links = material.node_tree.links
+        principled = next((node for node in nodes if node.type == "BSDF_PRINCIPLED"), None)
+        if principled is None:
+            result["error"] = "missing Principled BSDF"
+            results.append(result)
+            continue
+        for node in list(nodes):
+            if node.label.startswith("Endfield preview:"):
+                nodes.remove(node)
+
+        use_emission = float(property_value(definition.get("floats"), "_UseEmission", 0) or 0) > 0.5
+        use_metallic = float(
+            property_value(definition.get("floats"), "_UseMetallicGlossMap", 0) or 0
+        ) > 0.5
+        y = principled.location.y + 300
+        for entry in nonempty_entries:
+            slot = texture_slot(entry)
+            name = texture_name(entry)
+            if slot is None:
+                if name == result["base_color"]:
+                    slot = "_BaseMap"
+                elif name == result["normal"]:
+                    slot = "_BumpMap"
+                else:
+                    slot = "_AuditOnly"
+            path = texture_path(texture_dir, entry)
+            colorspace = "sRGB" if slot in ("_BaseMap", "_EmissionMap") else "Non-Color"
+            image = load_texture(bpy, path, colorspace)
+            if image is None:
+                result["missing_files"].append(path)
+                continue
+            should_connect = should_connect_slot(
+                slot,
+                name,
+                result["base_color"],
+                result["normal"],
+                use_emission,
+                use_metallic,
+            )
+            if should_connect:
+                connected = link_preview_texture(
+                    nodes,
+                    links,
+                    principled,
+                    image,
+                    slot,
+                    (principled.location.x - 800, y),
+                )
+                if connected:
+                    result["connected"].append(connected)
+            else:
+                image_node = nodes.new("ShaderNodeTexImage")
+                image_node.image = image
+                image_node.location = (principled.location.x - 800, y)
+                image_node.name = f"Endfield audit {slot}: {name}"
+                image_node.label = f"Endfield audit only: {slot} ({name})"
+                result["loaded_unconnected"].append(slot)
+            y -= 220
+        results.append(result)
+    return {
+        "schema": "endfield-blender-material-preview-v2",
+        "source_schema": schema or "animestudio-imported-material-list",
+        "materials_report": report_path,
+        "definition_count": len(definitions),
+        "base_color_connected": sum("base_color" in item["connected"] for item in results),
+        "normal_connected": sum("normal" in item["connected"] for item in results),
+        "emission_connected": sum("emission" in item["connected"] for item in results),
+        "metallic_smoothness_connected": sum(
+            "metallic_smoothness" in item["connected"] for item in results
+        ),
+        "loaded_unconnected_slot_count": sum(
+            len(item["loaded_unconnected"]) for item in results
+        ),
+        "missing_file_count": sum(len(item["missing_files"]) for item in results),
+        "materials": results,
+    }
 
 
 def main():
@@ -44,6 +301,10 @@ def main():
         raise RuntimeError("FBX import produced no meshes")
     if not armatures:
         raise RuntimeError("FBX import produced no armature")
+
+    material_integration = (
+        integrate_materials(bpy, args.materials_report) if args.materials_report else None
+    )
 
     bounds = [coordinate for obj in meshes for corner in obj.bound_box for coordinate in corner]
     if not all(math.isfinite(value) for value in bounds):
@@ -100,6 +361,7 @@ def main():
             {"name": image.name, "source": image.source, "filepath": image.filepath}
             for image in images
         ],
+        "material_integration": material_integration,
         "bounds_finite": True,
         "bounds_min": min(bounds),
         "bounds_max": max(bounds),

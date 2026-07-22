@@ -7,7 +7,8 @@ param(
     [string]$BlenderPath = 'D:\Blender\blender-5.1.0-windows-x64\blender.exe',
     [string]$ImporterRoot = 'work\upstream\RuriRipperImporter',
     [string]$ReportPath = 'output\endfield\validation\blender51-retarget.json',
-    [string]$BlendOutput = 'output\endfield\validation\blender51-retarget.blend'
+    [string]$BlendOutput = 'output\endfield\validation\blender51-retarget.blend',
+    [string]$MaterialsReportPath
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,6 +40,10 @@ $arguments = @(
     '--report', ('"' + $report + '"'),
     '--blend-output', ('"' + $blend + '"')
 )
+if ($MaterialsReportPath) {
+    $materialsReport = (Resolve-Path -LiteralPath $MaterialsReportPath).Path
+    $arguments += @('--materials-report', ('"' + $materialsReport + '"'))
+}
 $process = Start-Process -FilePath $BlenderPath -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru `
     -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
 if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $report)) {
@@ -48,5 +53,18 @@ $result = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
 if ($result.transform_path_match_ratio -lt 0.90 -or $result.import_actions -ne 1 -or
     $result.changed_pose_bone_count -le 0) {
     throw "Blender produced an incomplete retarget result. See $report"
+}
+if ($MaterialsReportPath) {
+    $materialSource = Get-Content -LiteralPath $materialsReport -Raw | ConvertFrom-Json
+    if ($result.material_integration.base_color_connected -le 0) {
+        throw "Blender did not connect any audited base-color textures. See $report"
+    }
+    if ($result.material_integration.missing_file_count -ne 0) {
+        throw "Blender material integration has missing texture files. See $report"
+    }
+    if ($materialSource.schema -eq 'endfield-material-properties-v1' -and
+        $result.material_integration.source_schema -ne $materialSource.schema) {
+        throw "Blender did not preserve the audited material-property schema. See $report"
+    }
 }
 Write-Host "Validated Blender action on existing FBX; report=$report blend=$blend"

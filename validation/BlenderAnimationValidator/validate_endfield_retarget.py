@@ -12,6 +12,7 @@ def parse_args():
     parser.add_argument("--animation", required=True)
     parser.add_argument("--report", required=True)
     parser.add_argument("--blend-output", required=True)
+    parser.add_argument("--materials-report")
     return parser.parse_args(raw)
 
 
@@ -27,10 +28,19 @@ def main():
     importer_root = os.path.abspath(args.importer_root)
     sys.path.insert(0, os.path.dirname(importer_root))
     from RuriRipperImporter import animation_builder, prefab_importer
+    material_integration = None
 
     fbx_path = os.path.abspath(args.fbx)
     animation_path = os.path.abspath(args.animation)
     import_fbx(bpy, fbx_path)
+    if args.materials_report:
+        validator_root = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "BlenderModelValidator")
+        )
+        sys.path.insert(0, validator_root)
+        from validate_endfield_model import integrate_materials
+
+        material_integration = integrate_materials(bpy, args.materials_report)
     armatures = [obj for obj in bpy.context.scene.objects if obj.type == "ARMATURE"]
     if not armatures:
         raise RuntimeError("FBX import produced no armature")
@@ -121,6 +131,7 @@ def main():
         "blend_output": blend_output,
         "avatar_retargeter_present": False,
         "shape_key_targeting_tested": False,
+        "material_integration": material_integration,
     }
     report_path = os.path.abspath(args.report)
     os.makedirs(os.path.dirname(report_path), exist_ok=True)

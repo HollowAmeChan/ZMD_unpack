@@ -88,6 +88,7 @@ var viable = probes
 var selected = viable.FirstOrDefault();
 string? fbxPath = null;
 string? materialReportPath = null;
+string? materialPropertyReportPath = null;
 string[] texturePaths = [];
 string? exportError = null;
 
@@ -132,6 +133,17 @@ if (!listOnly && selected is not null)
                 }).ToArray() ?? [],
             }),
             jsonOptions));
+
+        materialPropertyReportPath = Path.Combine(output, "material_properties.json");
+        File.WriteAllText(materialPropertyReportPath, JsonSerializer.Serialize(new
+        {
+            schema = "endfield-material-properties-v1",
+            root_name = selected.Root.m_Name,
+            root_path_id = selected.Root.m_PathID,
+            materials = CollectResolvedMaterials(selected.Root)
+                .Select(material => DescribeMaterialProperties(material, output))
+                .ToArray(),
+        }, jsonOptions));
     }
     catch (Exception error)
     {
@@ -155,10 +167,12 @@ var report = new
     selected = selected is null ? null : DescribeProbe(selected),
     unresolved_external_file_count = selected is null ? 0 : CollectUnresolvedExternalFiles(selected.Root).Length,
     unresolved_external_files = selected is null ? [] : CollectUnresolvedExternalFiles(selected.Root),
+    material_reference_audit = selected is null ? null : DescribeMaterialReferenceAudit(selected.Root),
     candidates = probes.Select(DescribeProbe).ToArray(),
     fbx = fbxPath,
     fbx_bytes = fbxPath is not null && File.Exists(fbxPath) ? new FileInfo(fbxPath).Length : 0,
     material_report = materialReportPath,
+    material_properties_report = materialPropertyReportPath,
     texture_count = texturePaths.Length,
     textures = texturePaths.Select(path => new { path, bytes = new FileInfo(path).Length }).ToArray(),
     export_error = exportError,
@@ -292,6 +306,157 @@ static object[] DescribeRenderers(GameObject root)
     }
 }
 
+static Material[] CollectResolvedMaterials(GameObject root)
+{
+    var materials = new Dictionary<(string File, long PathId), Material>();
+    Visit(root.m_Transform);
+    return materials.Values
+        .OrderBy(material => material.m_Name, StringComparer.OrdinalIgnoreCase)
+        .ThenBy(material => material.assetsFile.fileName, StringComparer.OrdinalIgnoreCase)
+        .ThenBy(material => material.m_PathID)
+        .ToArray();
+
+    void Visit(Transform transform)
+    {
+        if (transform.m_GameObject.TryGet(out var gameObject))
+        {
+            var pointers = gameObject.m_SkinnedMeshRenderer?.m_Materials
+                ?? gameObject.m_MeshRenderer?.m_Materials;
+            if (pointers is not null)
+            {
+                foreach (var pointer in pointers)
+                {
+                    if (pointer.TryGet(out var material))
+                        materials[(material.assetsFile.fileName, material.m_PathID)] = material;
+                }
+            }
+        }
+        foreach (var childPointer in transform.m_Children)
+            if (childPointer.TryGet(out var child)) Visit(child);
+    }
+}
+
+static object DescribeMaterialReferenceAudit(GameObject root)
+{
+    var materials = CollectResolvedMaterials(root);
+    var shaderReferences = materials.Select(material =>
+    {
+        TryResolveReference(material.m_Shader, material.assetsFile, out var shader, out var resolution);
+        return new
+        {
+            material = material.m_Name,
+            reference = DescribeReference(material.m_Shader, material.assetsFile),
+            resolution,
+            raw_shader_object_instantiated = shader is not null,
+        };
+    }).ToArray();
+    var textureReferences = materials.SelectMany(material =>
+        material.m_SavedProperties.m_TexEnvs
+            .Where(texEnv => !texEnv.Value.m_Texture.IsNull)
+            .Select(texEnv =>
+            {
+                TryResolveReference(
+                    texEnv.Value.m_Texture,
+                    material.assetsFile,
+                    out var texture,
+                    out var resolution);
+                return new
+                {
+                    material = material.m_Name,
+                    slot = texEnv.Key,
+                    reference = DescribeReference(texEnv.Value.m_Texture, material.assetsFile),
+                    resolution,
+                    texture_instantiated = texture is not null,
+                };
+            })).ToArray();
+    return new
+    {
+        material_count = materials.Length,
+        shader_reference_count = shaderReferences.Length,
+        resolved_shader_reference_count = shaderReferences.Count(item => item.raw_shader_object_instantiated),
+        unresolved_shader_reference_count = shaderReferences.Count(item => !item.raw_shader_object_instantiated),
+        texture_reference_count = textureReferences.Length,
+        resolved_texture_reference_count = textureReferences.Count(item => item.texture_instantiated),
+        unresolved_texture_reference_count = textureReferences.Count(item => !item.texture_instantiated),
+        shaders = shaderReferences,
+        textures = textureReferences,
+    };
+}
+
+static object DescribeMaterialProperties(Material material, string output)
+{
+    TryResolveReference(material.m_Shader, material.assetsFile, out var shader, out var shaderResolution);
+    var shaderProperties = shader?.m_ParsedForm?.m_PropInfo?.m_Props;
+    return new
+    {
+        name = material.m_Name,
+        path_id = material.m_PathID,
+        source_asset_file = material.assetsFile.fileName,
+        source_bundle = material.assetsFile.originalPath,
+        shader = DescribeReference(material.m_Shader, material.assetsFile),
+        shader_name = shader?.Name,
+        shader_resolution = shaderResolution,
+        texture_slots = material.m_SavedProperties.m_TexEnvs.Select(texEnv =>
+        {
+            TryResolveReference(
+                texEnv.Value.m_Texture,
+                material.assetsFile,
+                out var texture,
+                out var textureResolution);
+            var property = shaderProperties?.FirstOrDefault(candidate =>
+                string.Equals(candidate.m_Name, texEnv.Key, StringComparison.Ordinal));
+            var exportedPath = texture is Texture2D
+                ? Path.Combine(output, TextureFileName(texture.m_Name + ".png"))
+                : null;
+            return new
+            {
+                slot = texEnv.Key,
+                texture = DescribeReference(texEnv.Value.m_Texture, material.assetsFile),
+                texture_name = texture?.m_Name,
+                texture_type = texture?.GetType().Name,
+                texture_resolution = textureResolution,
+                exported_png = exportedPath,
+                exported_png_exists = exportedPath is not null && File.Exists(exportedPath),
+                offset = new { texEnv.Value.m_Offset.X, texEnv.Value.m_Offset.Y },
+                scale = new { texEnv.Value.m_Scale.X, texEnv.Value.m_Scale.Y },
+                shader_property = DescribeShaderProperty(property),
+            };
+        }).ToArray(),
+        ints = material.m_SavedProperties.m_Ints?.Select(value => new
+        {
+            name = value.Key,
+            value = value.Value,
+        }).ToArray() ?? [],
+        floats = material.m_SavedProperties.m_Floats.Select(value => new
+        {
+            name = value.Key,
+            value = value.Value,
+        }).ToArray(),
+        colors = material.m_SavedProperties.m_Colors.Select(value => new
+        {
+            name = value.Key,
+            value = new { value.Value.R, value.Value.G, value.Value.B, value.Value.A },
+        }).ToArray(),
+    };
+}
+
+static object? DescribeShaderProperty(SerializedProperty? property) => property is null
+    ? null
+    : new
+    {
+        name = property.m_Name,
+        description = property.m_Description,
+        attributes = property.m_Attributes,
+        type = property.m_Type.ToString(),
+        flags = property.m_Flags.ToString(),
+        default_value = property.m_DefValue,
+        default_texture = new
+        {
+            name = property.m_DefTexture.m_DefaultName,
+            dimension = property.m_DefTexture.m_TexDim.ToString(),
+        },
+    };
+
 static string[] CollectUnresolvedExternalFiles(GameObject root)
 {
     var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -332,7 +497,7 @@ static string[] CollectUnresolvedExternalFiles(GameObject root)
 
 static object DescribeReference<T>(PPtr<T> pointer, SerializedFile owner) where T : AnimeStudio.Object
 {
-    pointer.TryGet(out var target);
+    TryResolveReference(pointer, owner, out var target, out var resolution);
     string? externalFile = null;
     if (pointer.m_FileID > 0 && pointer.m_FileID - 1 < owner.m_Externals.Count)
         externalFile = owner.m_Externals[pointer.m_FileID - 1].fileName;
@@ -342,11 +507,65 @@ static object DescribeReference<T>(PPtr<T> pointer, SerializedFile owner) where 
         path_id = pointer.m_PathID,
         external_file = externalFile,
         resolved = target is not null,
+        resolution,
         target_type = target?.GetType().Name,
         target_name = target?.Name,
         target_asset_file = target?.assetsFile.fileName,
         target_bundle = target?.assetsFile.originalPath,
     };
+}
+
+static bool TryResolveReference<T>(
+    PPtr<T> pointer,
+    SerializedFile owner,
+    out T? target,
+    out string resolution) where T : AnimeStudio.Object
+{
+    if (pointer.TryGet(out target))
+    {
+        resolution = "pptr-cache";
+        return true;
+    }
+
+    SerializedFile? targetFile = null;
+    if (pointer.m_FileID == 0)
+    {
+        targetFile = owner;
+    }
+    else if (pointer.m_FileID > 0 && pointer.m_FileID <= owner.m_Externals.Count)
+    {
+        var externalName = owner.m_Externals[pointer.m_FileID - 1].fileName;
+        targetFile = owner.assetsManager.assetsFileList.FirstOrDefault(file =>
+            string.Equals(file.fileName, externalName, StringComparison.OrdinalIgnoreCase));
+    }
+
+    if (targetFile is null)
+    {
+        target = null;
+        resolution = pointer.IsNull ? "null" : "target-file-missing";
+        return false;
+    }
+
+    if (!targetFile.ObjectsDic.TryGetValue(pointer.m_PathID, out var candidate))
+    {
+        target = null;
+        var rawObject = targetFile.m_Objects.FirstOrDefault(item => item.m_PathID == pointer.m_PathID);
+        resolution = rawObject is null
+            ? "pathid-missing"
+            : $"raw-object-not-instantiated:class-{rawObject.classID}:bytes-{rawObject.byteSize}";
+        return false;
+    }
+
+    if (candidate is T typed)
+    {
+        target = typed;
+        resolution = "direct-cab-pathid";
+        return true;
+    }
+
+    target = null;
+    resolution = "type-mismatch:" + candidate.GetType().Name;
+    return false;
 }
 
 static int CountFrames(ImportedFrame frame)

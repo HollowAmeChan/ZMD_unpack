@@ -34,6 +34,9 @@
 - `EndfieldAnimationExporter/` 与 `../scripts/export_endfield_character.ps1`：把一组候选 Bundle 一次性装入同一个
   `AssetsManager`，让 Avatar、Animator 和层级依赖参与路径哈希还原，再按角色 token 导出 `.anim` 和 JSON 报告。
   逐 Bundle 调用普通 CLI 会清空对象图，不能用于最终角色动画导出。
+- `EndfieldComponentInventory/` 与 `../scripts/inventory_endfield_components.ps1`：按宿主 GameObject 正则筛选
+  MonoBehaviour，导出终末地 TypeTree 字段、源 Bundle、推断组件类型和同 CAB 的 PPtr 对象名；即使公共 MonoScript
+  Bundle 未加载，也能恢复 MC1 cloth/collider 实例。
 - `../scripts/inventory_unity_animations.py`：从已有 Unity 工程或样本目录读取 `.anim` 的 `m_Name`，生成去重、重复名和
   来源路径清单。
 - `../scripts/map_character_animation_bundles.py`：把角色字符串命中报告与旧样本动画名对照，按 UnityFS 共享前缀后的

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuriRoot Condition="'$(RuriRoot)' == ''">$(MSBuildThisFileDirectory)..\..\work\upstream\Ruri.RipperHook</RuriRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="OpenTK" Version="4.9.4" />
+    <PackageReference Include="Twizzle.ImGui-Bundle.NET" Version="1.91.5.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="$(RuriRoot)\FModel\FModel\Framework\ImGuiController.cs" Link="Framework\ImGuiController.cs" />
+  </ItemGroup>
+</Project>

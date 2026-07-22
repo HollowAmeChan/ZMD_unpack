@@ -86,6 +86,16 @@ class EndfieldUserEntrypointTests(unittest.TestCase):
             self.assertEqual(Path(document["game_root"]), game)
             self.assertEqual(Path(document["workspace_root"]), workspace_root)
 
+    def test_imgui_workspace_launcher_is_direct_and_packaged(self):
+        launcher = (self.repo / "open_endfield_workspace.bat").read_text(encoding="utf-8")
+        self.assertIn("endfield.ps1", launcher)
+        self.assertIn(" ui", launcher)
+        project = (self.repo / "tools" / "EndfieldWorkspaceUI" / "EndfieldWorkspaceUI.csproj").read_text(encoding="utf-8")
+        self.assertIn("Twizzle.ImGui-Bundle.NET", project)
+        self.assertIn("OpenTK", project)
+        release_script = (self.repo / "scripts" / "build_endfield_extractor_release.ps1").read_text(encoding="utf-8")
+        self.assertIn("EndfieldWorkspaceUI", release_script)
+
 
 if __name__ == "__main__":
     unittest.main()

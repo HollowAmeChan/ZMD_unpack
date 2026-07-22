@@ -37,6 +37,16 @@ Windows 上的《终末地》本机角色资源工作区与 Blender 动画预览
 .\endfield.ps1 open -Character yvonne
 ```
 
+也可以打开独立的 Dear ImGui 工作区中心：
+
+```powershell
+.\endfield.ps1 ui -Workspace "D:\path\to\workspace.json"
+```
+
+它提供类似 GBFR_modtools 的左侧 Profile/工作区树、动作筛选表、运行时闭包状态、Timeline/MC1/IK 未复原提示、提取控制台和 Blender 快捷入口。ImGui 工具只管理工作区，不把游戏资源复制到仓库，也不替 Blender 承担最终编辑职责。
+
+也可以直接双击仓库根目录的 `open_endfield_workspace.bat`。把 `workspace.json` 或工作区目录拖到这个 bat 上，会直接打开指定工作区；不带参数时打开最近一次找到的工作区。
+
 也可以在抽取结束后自动打开：
 
 ```powershell
@@ -60,7 +70,7 @@ Windows 上的《终末地》本机角色资源工作区与 Blender 动画预览
 .\endfield.ps1 addon
 ```
 
-在 Blender 的 `Edit > Preferences > Add-ons > Install from Disk` 选择 `dist/endfield_character_workspace.zip`。安装包内含锁定版本的 importer，工作区移动到仓库外仍能加载动作。
+在 Blender 的 `Edit > Preferences > Add-ons > Install from Disk` 选择 `dist/endfield-character-workspace.zip`。安装包内含锁定版本的 importer，工作区移动到仓库外仍能加载动作。
 
 ## 支持边界
 

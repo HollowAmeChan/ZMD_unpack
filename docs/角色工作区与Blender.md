@@ -27,7 +27,7 @@
 - 克隆锁定提交的 `Ruri.RipperHook` 与 `RuriRipperImporter`。
 - 应用仓库内 Endfield ACL、路径和 Shader metadata 补丁。
 - 构建所需 .NET 工具。
-- 生成包含 importer 的 `dist/endfield_character_workspace.zip`。
+- 生成包含 importer 的 `dist/endfield-character-workspace.zip`。
 
 随后运行：
 
@@ -90,6 +90,18 @@
 
 ## 5. 在 Blender 中查看和编辑
 
+### 独立 ImGui 工作区中心
+
+如果需要先浏览 Profile、检查闭包状态或选择动作，再进入 Blender，可运行：
+
+```powershell
+.\endfield.ps1 ui -Workspace "D:\MyWorkspaces\yvonne-test\workspace.json"
+```
+
+该窗口采用 Dear ImGui/OpenTK，布局参考 GBFR_modtools：左侧是 Profile 和当前工作区，中央是动作库和筛选器，摘要区明确显示外部引用、Timeline、MC1、IK/LookAt 的状态，底部保留提取命令输出。它只加载 `workspace.json` 与报告，点击 `Open Blender` 才把编辑工作交给 Blender 插件。
+
+也可以直接双击根目录的 `open_endfield_workspace.bat`；将 `workspace.json` 或工作区目录拖到该文件上，会跳过文件选择并打开指定工作区。
+
 ### 从命令打开
 
 ```powershell
@@ -101,7 +113,7 @@ Blender 打开 `blender/body.blend`，并把工作区路径写入当前 Scene。
 ### 从已安装插件打开
 
 1. 运行 `.\endfield.ps1 addon`。
-2. 在 Blender 中安装 `dist/endfield_character_workspace.zip`。
+2. 在 Blender 中安装 `dist/endfield-character-workspace.zip`。
 3. 打开 `3D Viewport > Sidebar > Endfield`。
 4. 点 `Open Workspace` 选择 `workspace.json`；右侧回退图标可再次打开最近工作区。
 

@@ -22,6 +22,7 @@ function Copy-Required([string]$RelativePath) {
 }
 
 Copy-Required 'endfield.ps1'
+Copy-Required 'open_endfield_workspace.bat'
 Copy-Required 'README.md'
 Copy-Required 'docs'
 Copy-Required 'profiles'
@@ -37,7 +38,7 @@ $scripts = @(
 )
 foreach ($script in $scripts) { Copy-Required (Join-Path 'scripts' $script) }
 
-$runtimeTools = @('EndfieldAnimationExporter','EndfieldAnimationGraph','EndfieldCabIndex','EndfieldComponentInventory','EndfieldModelExporter','EndfieldRootMotionAudit','ManifestProbe')
+$runtimeTools = @('EndfieldAnimationExporter','EndfieldAnimationGraph','EndfieldCabIndex','EndfieldComponentInventory','EndfieldModelExporter','EndfieldRootMotionAudit','ManifestProbe','EndfieldWorkspaceUI')
 if (-not $SkipPublish) {
     foreach ($tool in $runtimeTools) {
         $project = Join-Path $repoRoot ("tools\{0}\{0}.csproj" -f $tool)

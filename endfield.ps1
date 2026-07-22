@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('configure', 'doctor', 'setup', 'extract', 'addon', 'open')]
+    [ValidateSet('configure', 'doctor', 'setup', 'extract', 'addon', 'open', 'ui')]
     [string]$Command = 'doctor',
     [string]$Character = 'yvonne',
     [string]$GameRoot,
@@ -237,6 +237,21 @@ switch ($Command) {
     }
     'addon' {
         & (Join-Path $repoRoot 'scripts\package_endfield_blender_addon.ps1')
+        break
+    }
+    'ui' {
+        $ui = Join-Path $repoRoot 'runtime\tools\EndfieldWorkspaceUI\EndfieldWorkspaceUI.exe'
+        $uiProject = Join-Path $repoRoot 'tools\EndfieldWorkspaceUI\EndfieldWorkspaceUI.csproj'
+        $uiArguments = @('--repo-root', $repoRoot)
+        if ($Workspace) { $uiArguments += @('--workspace', ([IO.Path]::GetFullPath($Workspace))) }
+        if (Test-Path -LiteralPath $ui) {
+            $startArguments = @('--repo-root', ('"' + $repoRoot + '"'))
+            if ($Workspace) { $startArguments += @('--workspace', ('"' + ([IO.Path]::GetFullPath($Workspace)) + '"')) }
+            Start-Process -FilePath $ui -ArgumentList $startArguments -WorkingDirectory $repoRoot | Out-Null
+        } else {
+            if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { throw "Workspace UI runtime is missing and .NET SDK was not found: $ui" }
+            dotnet run --project $uiProject -c Release -- @uiArguments
+        }
         break
     }
     'extract' {

@@ -251,7 +251,12 @@ $modelFlowReport = Join-Path $modelOutput 'materialized_flow_report.json'
 $reuseModelFlow = $false
 if ($Resume -and (Test-Path -LiteralPath $modelFlowReport)) {
     $existingModelFlow = Get-Content -LiteralPath $modelFlowReport -Raw -Encoding UTF8 | ConvertFrom-Json
+    $existingModelExport = if ($existingModelFlow.export_report -and
+        (Test-Path -LiteralPath $existingModelFlow.export_report)) {
+        Get-Content -LiteralPath $existingModelFlow.export_report -Raw -Encoding UTF8 | ConvertFrom-Json
+    } else { $null }
     $reuseModelFlow = $existingModelFlow.schema -eq 'endfield-model-materialized-flow-v3' -and
+        $existingModelExport.schema -eq 'endfield-model-export-v2' -and
         (-not $requiresHumanoidAvatar -or
             ($existingModelFlow.contracts.humanoid_avatar_exported -and
              $existingModelFlow.avatar_retarget -and
@@ -348,7 +353,12 @@ if ($animationExport.failed_clip_count -ne 0 -or
 }
 
 $pathAuditReport = Join-Path $reports 'animation_path_audit.json'
-if (-not ($Resume -and (Test-Path -LiteralPath $pathAuditReport))) {
+$reusePathAudit = $false
+if ($Resume -and (Test-Path -LiteralPath $pathAuditReport)) {
+    $existingPathAudit = Get-Content -LiteralPath $pathAuditReport -Raw -Encoding UTF8 | ConvertFrom-Json
+    $reusePathAudit = $existingPathAudit.schema -eq 'endfield-animation-path-audit-v2'
+}
+if (-not $reusePathAudit) {
     Invoke-PythonTool @(
         (Join-Path $repoRoot 'scripts\audit_animation_paths.py'),
         $animationOutput,
@@ -503,7 +513,8 @@ if ($refreshAnimationExport) {
     ) 'Animation path audit failed after runtime closure'
 } else {
     $currentPathAudit = Get-Content -LiteralPath $pathAuditReport -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ([int]$currentPathAudit.animation_file_count -ne [int]$animationExport.exported_clip_count) {
+    if ($currentPathAudit.schema -ne 'endfield-animation-path-audit-v2' -or
+        [int]$currentPathAudit.animation_file_count -ne [int]$animationExport.exported_clip_count) {
         Invoke-PythonTool @(
             (Join-Path $repoRoot 'scripts\audit_animation_paths.py'),
             $animationOutput,
@@ -690,6 +701,21 @@ $workspace = [ordered]@{
         compatibility_report = Get-WorkspaceRelative $compatibilityReport
         materialized_action = $selectedAction
         action_mode = 'on-demand'
+    }
+    animation_support = [ordered]@{
+        state = 'partial'
+        supported = @(
+            'main_skeleton_transform',
+            'humanoid_muscle',
+            'basic_twist_helper_bones'
+        )
+        preserved_unresolved = @('unknown_auxiliary_bones')
+        not_reconstructed = @(
+            'ik_control_rig',
+            'lookat_solver',
+            'mc1_dynamics',
+            'timeline_orchestration'
+        )
     }
     contracts = [ordered]@{
         profile_build_matches = ($fingerprint.build_id -eq $profile.build_id)

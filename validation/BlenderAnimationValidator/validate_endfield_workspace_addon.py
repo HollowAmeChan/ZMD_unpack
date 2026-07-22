@@ -103,23 +103,51 @@ def main():
                     for item in description.get("m_Human") or []
                     if item.get("m_BoneName")
                 }
+            marker_bones = {
+                "twist": sorted(
+                    name for name in animated_bones if "twist" in name.casefold()
+                ),
+                "face": sorted(
+                    name for name in animated_bones
+                    if any(marker in name.casefold() for marker in (
+                        "eye", "jaw", "brow", "face_", "head_lookat",
+                    ))
+                ),
+                "ik": sorted(
+                    name for name in animated_bones
+                    if name.casefold().startswith("ik_") or "ik_root" in name.casefold()
+                ),
+                "secondary": sorted(
+                    name for name in animated_bones
+                    if any(marker in name.casefold() for marker in (
+                        "hair", "tail", "cloth", "skirt", "dress",
+                    ))
+                ),
+            }
             status = state.status
             humanoid_baked = "HumanBones" in status
             humanoid_complete = (
                 not humanoid_baked
                 or len(animated_bones & human_bones) == workspace.avatar_human_bone_count
             )
+            selected_record = workspace.animations[selected[0]]
             workspace_validation = {
                 "success": bool(armatures and actions and curves and humanoid_complete),
                 "workspace": workspace_path,
                 "animation_name": args.animation_name,
-                "target_id": workspace.animations[selected[0]].target_id,
+                "target_id": selected_record.target_id,
+                "support_state": selected_record.support_state,
+                "unresolved_features": list(selected_record.unresolved_features),
                 "armature_count": len(armatures),
                 "action_count": len(actions),
                 "action_fcurve_count": len(curves),
                 "animated_pose_bone_count": len(animated_bones),
                 "avatar_human_bone_count": workspace.avatar_human_bone_count,
                 "animated_human_bone_count": len(animated_bones & human_bones),
+                "animated_marker_bone_counts": {
+                    name: len(bones) for name, bones in marker_bones.items()
+                },
+                "animated_marker_bones": marker_bones,
                 "humanoid_avatar_baked": humanoid_baked,
                 "humanoid_avatar_complete": humanoid_complete,
                 "frame_start": bpy.context.scene.frame_start,
@@ -131,7 +159,7 @@ def main():
     finally:
         addon.unregister()
     report = {
-        "schema": "endfield-blender-workspace-addon-validation-v1",
+        "schema": "endfield-blender-workspace-addon-validation-v2",
         "blender_version": bpy.app.version_string,
         "addon_parent": addon_parent,
         "registered": registered,

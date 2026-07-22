@@ -58,6 +58,7 @@
     "The animation set is the character-token candidate closure for this build, not proof of an absolute game-wide set.",
     "EffectAnimation clips (A_fx_* and P_*) are audited as exclusions and are not exported into the Blender character action set.",
     "Root-motion sidecars, Timeline/FinalIK and MC1 component reports remain separate runtime inputs and are not baked into every AnimationClip.",
+    "Blender Actions support main skeleton, Humanoid muscle, and basic twist/helper bones; IK/LookAt rigs are not reconstructed, and unknown auxiliary bones remain preserved without guessed semantics.",
     "Only audited BaseMap textures are connected in the Blender preview material; HGRP NPR lighting and outlines are not reproduced."
   ]
 }

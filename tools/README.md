@@ -94,7 +94,9 @@
   `Endfield` 面板按 Body/Secondary/Attachment 类别和名称筛选并加载单条角色动画，同时显示被排除的 EffectAnimation 数、runtime closure、
   Timeline、MC1 cloth/collider 和 LookAtIK 摘要；它复用 RuriRipperImporter 的磁盘快路径和骨架路径匹配门禁，拒绝外部骨架或
   float-only 片段强行套到主体模型。主体 Humanoid Clip 必须成功加载工作区 Avatar sidecar 才能构建 Action，避免只播放辅助
-  Transform 骨而静默丢失主体 muscle；材质化 FBX 的祖先后缀与 `Root/` 路径别名会同时参与实际 FCurve 写入。
+  Transform 骨而静默丢失主体 muscle；材质化 FBX 的祖先后缀与 `Root/` 路径别名会同时参与实际 FCurve 写入。当前支持主骨、
+  Humanoid muscle 和基础 twist/helper 骨；IK/LookAt 控制器、MC1 动力学和 Timeline 编排不做复原。含这些通道的动作仍可导入，
+  下拉项和详情显示 `Partial`，未知辅助骨保留原名但不猜测语义。
   Profile 动作前缀命中附件时，`Open Target` 自动打开对应附件 Blend；否则打开主体模型。
   `../scripts/validate_endfield_workspace_addon.ps1` 提供无头注册回归。
   该验证器也可传入 `-WorkspacePath` 与 `-AnimationName`，实际打开工作区模型并构建一个 Action；成功报告记录 Blender 版本、
@@ -125,7 +127,8 @@
 - `../scripts/map_character_animation_bundles.py`：把角色字符串命中报告与旧样本动画名对照，按 UnityFS 共享前缀后的
   角色名后缀及 `animations/` 路径筛选当前版本候选 Bundle。
 - `../scripts/compare_animation_names.py`：比较旧工程清单和当前导出报告，单独识别有基名证据的 `_1` 复制别名。
-- `../scripts/audit_animation_paths.py`：快速审计全部 `.anim` 的未知路径、NaN/Infinity、IK、脸骨、头发、尾部和布料路径覆盖。
+- `../scripts/audit_animation_paths.py`：快速审计全部 `.anim` 的未知路径、NaN/Infinity、IK、twist、脸骨、头发、尾部和布料路径覆盖；v2
+  同时记录每类 marker 对应的动作文件，使 Blender 工作区能逐动作提示未复原能力，而不把部分支持误判为导入失败。
 
 ## 实验性工具
 

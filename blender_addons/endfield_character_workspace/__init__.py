@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Endfield Character Workspace",
     "author": "Local research workflow",
-    "version": (0, 4, 0),
+    "version": (0, 5, 0),
     "blender": (4, 4, 0),
     "location": "View3D > Sidebar > Endfield",
     "description": "Open one extracted character and load animations on demand",
@@ -24,6 +24,22 @@ from .workspace import (
 )
 
 
+FEATURE_LABELS = {
+    "main_skeleton_transform": "main skeleton",
+    "humanoid_muscle": "Humanoid",
+    "basic_twist_helper_bones": "basic twist bones",
+    "unknown_auxiliary_bones": "unknown auxiliary bones",
+    "ik_control_rig": "IK controls",
+    "lookat_solver": "LookAt solver",
+    "mc1_dynamics": "MC1 dynamics",
+    "timeline_orchestration": "Timeline",
+}
+
+
+def _feature_labels(features):
+    return [FEATURE_LABELS.get(feature, feature.replace("_", " ")) for feature in features]
+
+
 def _workspace(context):
     return load_workspace(context.scene.endfield_workspace.workspace_path)
 
@@ -42,7 +58,13 @@ def _animation_items(self, context):
         if needle and needle not in record.name.casefold():
             continue
         label = ANIMATION_CATEGORY_LABELS.get(record.category, record.category.title())
-        items.append((str(index), f"[{label}] {record.name}", record.source.name))
+        support = "/Partial" if record.unresolved_features else ""
+        description = record.source.name
+        if record.unresolved_features:
+            description += "; not reconstructed: " + ", ".join(
+                _feature_labels(record.unresolved_features)
+            )
+        items.append((str(index), f"[{label}{support}] {record.name}", description))
     return items or [("", "No matching animation", "Change the animation filter")]
 
 
@@ -261,6 +283,8 @@ class ENDFIELD_OT_LoadAnimation(Operator):
                 else 0
             )
             status_suffix = f", {humanoid_bones} HumanBones" if humanoid_bones else ""
+            if record.unresolved_features:
+                status_suffix += ", partial support"
             state.status = (
                 f"Loaded {record.name}: {frame_count} frames, "
                 f"{match_ratio:.1%} path match{status_suffix}"
@@ -268,7 +292,7 @@ class ENDFIELD_OT_LoadAnimation(Operator):
         except (WorkspaceError, ValueError, IndexError, ImportError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
-        self.report({"INFO"}, state.status)
+        self.report({"WARNING" if record.unresolved_features else "INFO"}, state.status)
         return {"FINISHED"}
 
 
@@ -329,6 +353,16 @@ class ENDFIELD_PT_CharacterWorkspace(Panel):
                 text=f"EffectAnimation excluded: {workspace.excluded_effect_clip_count}",
                 icon="HIDE_ON",
             )
+            layout.label(
+                text=f"Animation support: {workspace.animation_support_state.title()}",
+                icon="ERROR" if workspace.animation_support_state == "partial" else "CHECKMARK",
+            )
+            for feature in _feature_labels(workspace.animation_supported_features):
+                layout.label(text=f"Supported: {feature}", icon="CHECKMARK")
+            for feature in _feature_labels(workspace.animation_not_reconstructed):
+                layout.label(text=f"Not reconstructed: {feature}", icon="ERROR")
+            if workspace.animation_preserved_unresolved:
+                layout.label(text="Unknown auxiliary bones are preserved", icon="QUESTION")
         layout.separator()
         layout.prop(state, "animation_category")
         layout.prop(state, "animation_filter", icon="VIEWZOOM")
@@ -338,6 +372,12 @@ class ENDFIELD_PT_CharacterWorkspace(Panel):
                 selected = workspace.animations[int(state.selected_animation)]
                 target = ANIMATION_CATEGORY_LABELS.get(selected.category, selected.category.title())
                 layout.label(text=f"Target: {target}", icon="ARMATURE_DATA")
+                if selected.unresolved_features:
+                    layout.label(text="Support: Partial", icon="ERROR")
+                    for feature in _feature_labels(selected.unresolved_features):
+                        layout.label(text=f"Not reconstructed: {feature}", icon="QUESTION")
+                else:
+                    layout.label(text="Support: Current scope", icon="CHECKMARK")
                 layout.operator("endfield.open_animation_target", icon="OUTLINER_OB_ARMATURE")
             except (ValueError, IndexError):
                 pass

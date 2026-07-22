@@ -31,6 +31,11 @@ class AnimationRecord:
     category: str
     source_asset_file: str
     target_id: str
+    unresolved_features: tuple[str, ...]
+
+    @property
+    def support_state(self) -> str:
+        return "partial" if self.unresolved_features else "supported"
 
 
 @dataclass(frozen=True)
@@ -89,6 +94,10 @@ class CharacterWorkspace:
     component_type_counts: tuple[tuple[str, int], ...]
     animation_category_counts: tuple[tuple[str, int], ...]
     excluded_effect_clip_count: int
+    animation_support_state: str
+    animation_supported_features: tuple[str, ...]
+    animation_preserved_unresolved: tuple[str, ...]
+    animation_not_reconstructed: tuple[str, ...]
 
 
 def _inside(root: Path, value: str, label: str, *, file=True) -> Path:
@@ -162,6 +171,17 @@ def load_workspace(path: str | Path) -> CharacterWorkspace:
         root, animations.get("directory"), "animation directory", file=False
     )
     animation_report = _inside(root, animations.get("report"), "animation report")
+    marker_files: dict[str, set[str]] = {}
+    if animations.get("path_audit"):
+        path_audit = _inside(root, animations.get("path_audit"), "animation path audit")
+        try:
+            audit = json.loads(path_audit.read_text(encoding="utf-8-sig"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise WorkspaceError(f"Cannot read animation path audit: {error}") from error
+        marker_files = {
+            str(marker): {Path(value).name.casefold() for value in values or []}
+            for marker, values in (audit.get("marker_files") or {}).items()
+        }
     attachment_records = []
     attachment_ids = set()
     for attachment in attachment_documents:
@@ -233,6 +253,14 @@ def load_workspace(path: str | Path) -> CharacterWorkspace:
                 category=category,
                 source_asset_file=str(record.get("source_asset_file") or ""),
                 target_id=target_id,
+                unresolved_features=tuple(
+                    feature
+                    for marker, feature in (
+                        ("ik", "ik_control_rig"),
+                        ("head_lookat", "lookat_solver"),
+                    )
+                    if folded in marker_files.get(marker, set())
+                ),
             )
         )
     records.sort(key=lambda item: (item.name.casefold(), item.path_id or 0))
@@ -246,6 +274,7 @@ def load_workspace(path: str | Path) -> CharacterWorkspace:
         key=lambda item: item[0].casefold(),
     ))
     unresolved = runtime.get("character_unresolved_reference_count")
+    support = document.get("animation_support") or {}
     return CharacterWorkspace(
         workspace_json=workspace_json,
         root=root,
@@ -270,6 +299,16 @@ def load_workspace(path: str | Path) -> CharacterWorkspace:
         animation_category_counts=tuple(category_counts.items()),
         excluded_effect_clip_count=(
             int(report.get("excluded_clip_count", 0)) + legacy_effect_exports
+        ),
+        animation_support_state=str(support.get("state") or "partial"),
+        animation_supported_features=tuple(
+            str(value) for value in support.get("supported") or []
+        ),
+        animation_preserved_unresolved=tuple(
+            str(value) for value in support.get("preserved_unresolved") or []
+        ),
+        animation_not_reconstructed=tuple(
+            str(value) for value in support.get("not_reconstructed") or []
         ),
     )
 

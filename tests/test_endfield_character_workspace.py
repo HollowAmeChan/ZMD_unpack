@@ -52,6 +52,16 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
             ),
             encoding="utf-8",
         )
+        path_audit = root / "reports/animation_path_audit.json"
+        path_audit.write_text(
+            json.dumps(
+                {
+                    "schema": "endfield-animation-path-audit-v2",
+                    "marker_files": {"ik": [], "twist": [], "head_lookat": []},
+                }
+            ),
+            encoding="utf-8",
+        )
         workspace = root / "workspace.json"
         workspace.write_text(
             json.dumps(
@@ -74,6 +84,7 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
                         "animations": {
                             "directory": "assets/animations",
                             "report": "reports/animation_export.json",
+                            "path_audit": "reports/animation_path_audit.json",
                         },
                         "attachments": [
                             {
@@ -99,6 +110,21 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
                             "RootMotion.FinalIK.LookAtIK": 1,
                         },
                     },
+                    "animation_support": {
+                        "state": "partial",
+                        "supported": [
+                            "main_skeleton_transform",
+                            "humanoid_muscle",
+                            "basic_twist_helper_bones",
+                        ],
+                        "preserved_unresolved": ["unknown_auxiliary_bones"],
+                        "not_reconstructed": [
+                            "ik_control_rig",
+                            "lookat_solver",
+                            "mc1_dynamics",
+                            "timeline_orchestration",
+                        ],
+                    },
                 }
             ),
             encoding="utf-8",
@@ -114,12 +140,23 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
             self.assertEqual(result.animations[0].source.name, "A_test_42.anim")
             self.assertEqual(result.animations[0].category, "body")
             self.assertEqual(result.animations[0].target_id, "body")
+            self.assertEqual(result.animations[0].support_state, "supported")
+            self.assertEqual(result.animations[0].unresolved_features, ())
             self.assertEqual(result.attachments[0].id, "widget")
             self.assertEqual(result.material_count, 3)
             self.assertIsNone(result.avatar_retarget)
             self.assertEqual(result.avatar_human_bone_count, 0)
             self.assertEqual(result.runtime_bundle_count, 4)
             self.assertEqual(result.excluded_effect_clip_count, 0)
+            self.assertEqual(result.animation_support_state, "partial")
+            self.assertIn(
+                "basic_twist_helper_bones", result.animation_supported_features
+            )
+            self.assertEqual(
+                result.animation_preserved_unresolved,
+                ("unknown_auxiliary_bones",),
+            )
+            self.assertIn("ik_control_rig", result.animation_not_reconstructed)
             self.assertEqual(result.component_type_counts, (
                 ("MagicaBoneCloth", 2),
                 ("RootMotion.FinalIK.LookAtIK", 1),
@@ -131,6 +168,27 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
         self.assertEqual(MODULE.classify_animation("A_fx_yvonne_float"), "effects")
         self.assertEqual(MODULE.classify_animation("P_yvonne_effect"), "effect_asset")
         self.assertEqual(MODULE.classify_animation("A_actor_yvonne_onlycloth_idle"), "secondary")
+
+    def test_marks_known_unreconstructed_channels_as_partial_without_rejecting_clip(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            workspace = self.make_workspace(root)
+            audit_path = root / "reports/animation_path_audit.json"
+            audit = json.loads(audit_path.read_text(encoding="utf-8"))
+            audit["marker_files"] = {
+                "ik": ["D:/old/A_test_42.anim"],
+                "head_lookat": ["A_test_42.anim"],
+            }
+            audit_path.write_text(json.dumps(audit), encoding="utf-8")
+
+            result = MODULE.load_workspace(workspace)
+
+            self.assertEqual(len(result.animations), 1)
+            self.assertEqual(result.animations[0].support_state, "partial")
+            self.assertEqual(
+                result.animations[0].unresolved_features,
+                ("ik_control_rig", "lookat_solver"),
+            )
 
     def test_legacy_effect_exports_are_hidden_from_character_actions(self):
         with tempfile.TemporaryDirectory() as temp:

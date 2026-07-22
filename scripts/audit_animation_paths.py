@@ -11,6 +11,7 @@ from pathlib import Path
 
 MARKERS = {
     "ik": r"IK_Root|IK_Weapon|IK_",
+    "twist": r"twist",
     "head_lookat": r"Head_Lookat",
     "eye_or_jaw": r"/(eye|jaw)|face_(eye|jaw)",
     "brow": r"brow",
@@ -45,11 +46,16 @@ def main() -> int:
     unknown = matching_files(root, UNKNOWN_PATH)
     nonfinite = matching_files(root, NONFINITE_VALUE, pcre2=True)
     report = {
+        "schema": "endfield-animation-path-audit-v2",
         "root": str(root),
         "animation_file_count": len(animations),
         "unknown_path_file_count": len(unknown),
         "nonfinite_value_file_count": len(nonfinite),
         "marker_file_counts": {name: len(files) for name, files in marker_files.items()},
+        "marker_files": {
+            name: [Path(path).name for path in files]
+            for name, files in marker_files.items()
+        },
         "unknown_path_files": unknown,
         "nonfinite_value_files": nonfinite,
     }

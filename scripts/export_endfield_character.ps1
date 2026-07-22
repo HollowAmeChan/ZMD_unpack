@@ -1,0 +1,35 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$BundlePath,
+    [Parameter(Mandatory = $true)]
+    [string]$OutputPath,
+    [Parameter(Mandatory = $true)]
+    [string]$CharacterToken,
+    [string]$ReportPath
+)
+
+$ErrorActionPreference = 'Stop'
+$repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+$project = Join-Path $repoRoot 'tools\EndfieldAnimationExporter\EndfieldAnimationExporter.csproj'
+$nugetConfig = Join-Path $repoRoot 'tools\EndfieldAnimationExporter\NuGet.Config'
+$assets = Join-Path $repoRoot 'tools\EndfieldAnimationExporter\obj\project.assets.json'
+$dotnetAppData = Join-Path $repoRoot 'work\dotnet-appdata'
+New-Item -ItemType Directory -Force -Path $dotnetAppData | Out-Null
+$env:APPDATA = $dotnetAppData
+$input = (Resolve-Path -LiteralPath $BundlePath).Path
+$output = [IO.Path]::GetFullPath((Join-Path (Get-Location) $OutputPath))
+if (-not $ReportPath) {
+    $ReportPath = Join-Path $output 'export_report.json'
+}
+if (-not (Test-Path -LiteralPath $assets)) {
+    dotnet restore $project --configfile $nugetConfig
+    if ($LASTEXITCODE -ne 0) { throw "Exporter restore failed with exit code $LASTEXITCODE" }
+}
+
+dotnet run --project $project -c Release --no-restore -- `
+    --input $input `
+    --output $output `
+    --name-contains $CharacterToken `
+    --report $ReportPath
+if ($LASTEXITCODE -ne 0) { throw "Character animation export failed with exit code $LASTEXITCODE" }

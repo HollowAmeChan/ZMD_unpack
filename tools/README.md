@@ -28,6 +28,13 @@
 - `../scripts/export_endfield_animations.ps1`：对当前 VFS 解出的 `.ab` 直接导出 `AnimationClip`；
   自动校验曲线数、路径数、关键帧数、未解析 `path_<hash>` 和 NaN/Infinity。默认发现未解析路径即失败，
   需要保留中间结果时显式使用 `-AllowUnknownPaths`。
+- `EndfieldAnimationExporter/` 与 `../scripts/export_endfield_character.ps1`：把一组候选 Bundle 一次性装入同一个
+  `AssetsManager`，让 Avatar、Animator 和层级依赖参与路径哈希还原，再按角色 token 导出 `.anim` 和 JSON 报告。
+  逐 Bundle 调用普通 CLI 会清空对象图，不能用于最终角色动画导出。
+- `../scripts/inventory_unity_animations.py`：从已有 Unity 工程或样本目录读取 `.anim` 的 `m_Name`，生成去重、重复名和
+  来源路径清单。
+- `../scripts/map_character_animation_bundles.py`：把角色字符串命中报告与旧样本动画名对照，按 UnityFS 共享前缀后的
+  角色名后缀及 `animations/` 路径筛选当前版本候选 Bundle。
 
 ## 实验性工具
 

@@ -128,6 +128,17 @@ static string? InferType(string? dump)
     if (dump.Contains("float startRadius", StringComparison.Ordinal) &&
         dump.Contains("float endRadius", StringComparison.Ordinal))
         return "MagicaCapsuleCollider";
+    if (dump.Contains("float lookAtBodyWeight", StringComparison.Ordinal) &&
+        dump.Contains("float lookAtHorizontal", StringComparison.Ordinal))
+        return "TimelineNPCLookAtTarget";
+    if (dump.Contains("float lookAtUp", StringComparison.Ordinal) &&
+        dump.Contains("float lookAtDown", StringComparison.Ordinal))
+        return "TimelineNPCLookAtEyeTarget";
+    if (dump.Contains("forceSetPhysicsClothWeight", StringComparison.Ordinal) &&
+        dump.Contains("loopBodyAddWeight", StringComparison.Ordinal))
+        return "TimelineNPCClothWeightController";
+    if (dump.Contains("IKSolverLookAt solver", StringComparison.Ordinal))
+        return "RootMotion.FinalIK.LookAtIK";
     if (dump.Contains("float radius", StringComparison.Ordinal) &&
         dump.Contains("Vector3f center", StringComparison.Ordinal))
         return "MagicaSphereCollider";

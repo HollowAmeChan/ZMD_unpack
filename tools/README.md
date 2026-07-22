@@ -11,6 +11,8 @@
 - `../scripts/list_vfs_entries.py`：只读 BLC 索引，按路径和大小选择 Bundle/动画候选，不读取 CHK payload。
 - `../scripts/find_vfs_bundle_strings.py`：在 CHK 中搜索字符串并按 BLC offset 精确映射回逻辑 Bundle 记录。
 - `../scripts/extract_vfs_files.py`：按逻辑路径/显式 basename 精确提取 VFS 文件，并校验解密后 MD5。
+- `../scripts/select_vfs_string_hit_candidates.py`：把字符串命中 JSON 按逻辑路径稳定去重，输出可直接交给
+  `extract_vfs_files.py` 的精确路径清单和候选计数/体积报告。
 - `../scripts/probe_inner_bundle.py`：对自定义内层 `.ab` 输出签名、CAB 和资源字符串报告。
 - `../scripts/manifest_strings.py`：提取 Brotli manifest 的字符串和路径证据。
 - `../scripts/pe_exports.py`：无第三方依赖的 PE 导出表解析器。
@@ -43,6 +45,12 @@
 - `EndfieldRootMotionAudit/` 与 `../scripts/audit_endfield_root_motion.ps1`：把 `RootMotionBufferData` 作为标量 ACL
   逐帧解码，同时保留原始 `.acl`；用 RootPos/Rot/Scale 索引恢复 generic root 子轨，再用 `m_IndexArray` 连续前缀
   恢复 Motion/Root/左右脚 humanoid 通道。组合维数必须与 ACL/序列化轨数同时一致，否则才退回 raw-only。
+- `EndfieldCabIndex/` 与 `../scripts/index_endfield_cabs.ps1`：把一批 `.ab` 装入同一个 AnimeStudio
+  `AssetsManager`，输出每个物理 Bundle 的真实 SerializedFile CAB 名、对象数和外部 CAB 引用；用于把 VFS
+  字符串候选从“引用者”与“目标资产承载包”中区分出来。
+- `EndfieldModelExporter/` 与 `../scripts/export_endfield_model.ps1`：跨 Bundle 查找精确 GameObject 根，优先走
+  Animator/Avatar 优化层级，Avatar 未闭合时显式退回直接 Transform 层级；按顶点数选择候选并导出带 skin、
+  blend shape、全节点和 PNG 贴图的 FBX，同时写出渲染器 Mesh/Material PPtr、缺失 CAB 和材料 JSON 审计。
 - `../validation/EndfieldAnimationValidator/` 与 `../scripts/validate_endfield_unity_import.ps1`：用真实 Unity Editor
   批处理导入代表性 `.anim`，枚举组件级绑定和全部 key，审计未知路径与非有限值；样本、Library、Packages 和日志不提交。
 - `../validation/BlenderAnimationValidator/validate_endfield_animations.py` 与
@@ -51,6 +59,9 @@
 - `../validation/BlenderAnimationValidator/validate_endfield_retarget.py` 与
   `../scripts/validate_endfield_blender_retarget.ps1`：把当前 `.anim` 应用到外部现成 FBX，显式修复
   `Root/<祖先骨链>` 锚点，比较 0 帧/中间帧并保存 `.blend`；报告会列出旧模型缺少的目标骨和未测试的 Avatar/shape-key 面。
+- `../validation/BlenderModelValidator/validate_endfield_model.py` 与
+  `../scripts/validate_endfield_blender_model.ps1`：在 Blender 5.1 的空场景中实际导入当前 FBX，核对网格、顶点、
+  面、UV、骨架、骨骼、shape key、材质、图像和有限包围盒，并保存可复查 `.blend`。
 - `../scripts/inventory_unity_animations.py`：从已有 Unity 工程或样本目录读取 `.anim` 的 `m_Name`，生成去重、重复名和
   来源路径清单。
 - `../scripts/map_character_animation_bundles.py`：把角色字符串命中报告与旧样本动画名对照，按 UnityFS 共享前缀后的

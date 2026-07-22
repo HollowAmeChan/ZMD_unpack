@@ -1,0 +1,45 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$FbxPath,
+    [string]$BlenderPath = 'D:\Blender\blender-5.1.0-windows-x64\blender.exe',
+    [string]$ReportPath = 'output\endfield\validation\blender51-model.json',
+    [string]$BlendOutput = 'output\endfield\validation\blender51-model.blend'
+)
+
+$ErrorActionPreference = 'Stop'
+$repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+if (-not (Test-Path -LiteralPath $BlenderPath)) {
+    throw "Blender executable not found: $BlenderPath"
+}
+$validator = Join-Path $repoRoot 'validation\BlenderModelValidator\validate_endfield_model.py'
+$fbx = (Resolve-Path -LiteralPath $FbxPath).Path
+$report = [IO.Path]::GetFullPath((Join-Path (Get-Location) $ReportPath))
+$blend = [IO.Path]::GetFullPath((Join-Path (Get-Location) $BlendOutput))
+$stdoutLog = [IO.Path]::ChangeExtension($report, '.blender.log')
+$stderrLog = [IO.Path]::ChangeExtension($report, '.blender.stderr.log')
+New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($report)) | Out-Null
+New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($blend)) | Out-Null
+if (Test-Path -LiteralPath $report) {
+    Remove-Item -LiteralPath $report -Force
+}
+$arguments = @(
+    '--background',
+    '--factory-startup',
+    '--python', ('"' + $validator + '"'),
+    '--',
+    '--fbx', ('"' + $fbx + '"'),
+    '--report', ('"' + $report + '"'),
+    '--blend-output', ('"' + $blend + '"')
+)
+$process = Start-Process -FilePath $BlenderPath -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru `
+    -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
+if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $report)) {
+    throw "Blender model validation failed with exit code $($process.ExitCode). See $stdoutLog and $stderrLog"
+}
+$result = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+if ($result.mesh_object_count -le 0 -or $result.vertex_count -le 0 -or
+    $result.armature_count -le 0 -or -not $result.bounds_finite) {
+    throw "Blender produced an incomplete model import. See $report"
+}
+Write-Host "Validated Blender FBX import; meshes=$($result.mesh_object_count) vertices=$($result.vertex_count) report=$report blend=$blend"

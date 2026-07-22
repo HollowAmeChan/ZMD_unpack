@@ -254,6 +254,7 @@ $animationExportReport = Join-Path $reports 'animation_export.json'
 if (-not ($Resume -and (Test-Path -LiteralPath $animationExportReport))) {
     & (Join-Path $PSScriptRoot 'export_endfield_character.ps1') `
         -BundlePath $animationBundles `
+        -AdditionalBundlePath $modelBundles `
         -OutputPath $animationOutput `
         -CharacterToken ([string]$profile.character_token) `
         -ReportPath $animationExportReport
@@ -283,13 +284,6 @@ $runtimeExternal = Join-Path $output 'source\bundles\runtime_external_closure'
 $componentReports = @()
 if (-not $SkipRuntimeAudits) {
     $rootMotionReport = Join-Path $reports 'root_motion.json'
-    if (-not ($Resume -and (Test-Path -LiteralPath $rootMotionReport))) {
-        & (Join-Path $PSScriptRoot 'audit_endfield_root_motion.ps1') `
-            -BundlePath $animationBundles `
-            -OutputPath (Join-Path $output 'assets\root_motion') `
-            -ReportPath $rootMotionReport `
-            -ClipRegex ([string]$profile.runtime.clip_regex)
-    }
     $animationGraphBaseReport = Join-Path $reports 'animation_graph_base.json'
     $reuseBaseGraph = $false
     if ($Resume -and (Test-Path -LiteralPath $animationGraphBaseReport)) {
@@ -391,6 +385,66 @@ if (-not $SkipRuntimeAudits) {
     }
 }
 
+$animationInputs = @($animationBundles, $modelBundles)
+if (@(Get-ChildItem -LiteralPath $runtimeExternal -File -Filter '*.ab').Count -gt 0) {
+    $animationInputs += $runtimeExternal
+}
+$expectedAnimationInputs = @($animationInputs | ForEach-Object { [IO.Path]::GetFullPath($_) })
+$actualAnimationInputs = @($animationExport.inputs |
+    Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } |
+    ForEach-Object { [IO.Path]::GetFullPath([string]$_) })
+$refreshAnimationExport = $animationExport.schema -ne 'endfield-animation-export-v2' -or
+    $actualAnimationInputs.Count -ne $expectedAnimationInputs.Count -or
+    @(Compare-Object $expectedAnimationInputs $actualAnimationInputs).Count -ne 0
+if ($refreshAnimationExport) {
+    & (Join-Path $PSScriptRoot 'export_endfield_character.ps1') `
+        -BundlePath $animationBundles `
+        -AdditionalBundlePath @($animationInputs | Select-Object -Skip 1) `
+        -OutputPath $animationOutput `
+        -CharacterToken ([string]$profile.character_token) `
+        -ReportPath $animationExportReport
+    $animationExport = Get-Content -LiteralPath $animationExportReport -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($animationExport.failed_clip_count -ne 0 -or
+        $animationExport.exported_clip_count -ne $animationExport.selected_clip_count) {
+        throw "Character animation export is incomplete. See $animationExportReport"
+    }
+    Invoke-PythonTool @(
+        (Join-Path $repoRoot 'scripts\audit_animation_paths.py'),
+        $animationOutput,
+        '--output', $pathAuditReport
+    ) 'Animation path audit failed after runtime closure'
+} else {
+    $currentPathAudit = Get-Content -LiteralPath $pathAuditReport -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ([int]$currentPathAudit.animation_file_count -ne [int]$animationExport.exported_clip_count) {
+        Invoke-PythonTool @(
+            (Join-Path $repoRoot 'scripts\audit_animation_paths.py'),
+            $animationOutput,
+            '--output', $pathAuditReport
+        ) 'Animation path audit did not cover the complete runtime closure export'
+    }
+}
+
+if ($rootMotionReport) {
+    $reuseRootMotion = $false
+    if ($Resume -and (Test-Path -LiteralPath $rootMotionReport)) {
+        $existingRootMotion = Get-Content -LiteralPath $rootMotionReport -Raw -Encoding UTF8 | ConvertFrom-Json
+        $actualRootMotionInputs = @($existingRootMotion.inputs |
+            Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } |
+            ForEach-Object { [IO.Path]::GetFullPath([string]$_) })
+        $reuseRootMotion = $existingRootMotion.schema -eq 'endfield-root-motion-audit-v2' -and
+            $actualRootMotionInputs.Count -eq $expectedAnimationInputs.Count -and
+            @(Compare-Object $expectedAnimationInputs $actualRootMotionInputs).Count -eq 0
+    }
+    if (-not $reuseRootMotion) {
+        & (Join-Path $PSScriptRoot 'audit_endfield_root_motion.ps1') `
+            -BundlePath $animationBundles `
+            -AdditionalBundlePath @($animationInputs | Select-Object -Skip 1) `
+            -OutputPath (Join-Path $output 'assets\root_motion') `
+            -ReportPath $rootMotionReport `
+            -ClipRegex ([string]$profile.runtime.clip_regex)
+    }
+}
+
 $compatibilityReport = $null
 if ($AuditBlenderCompatibility) {
     $compatibilityReport = Join-Path $reports 'blender_animation_compatibility.json'
@@ -433,6 +487,20 @@ $pathAudit = Get-Content -LiteralPath $pathAuditReport -Raw -Encoding UTF8 | Con
 $bundleMap = Get-Content -LiteralPath $bundleMapReport -Raw -Encoding UTF8 | ConvertFrom-Json
 $animationGraph = if ($animationGraphReport) {
     Get-Content -LiteralPath $animationGraphReport -Raw -Encoding UTF8 | ConvertFrom-Json
+} else { $null }
+$componentTypeCounts = [ordered]@{}
+$componentCount = 0
+foreach ($componentReport in $componentReports) {
+    $componentDocument = Get-Content -LiteralPath $componentReport -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($component in @($componentDocument.matched_behaviours)) {
+        $componentCount++
+        $typeName = if ($component.InferredType) { [string]$component.InferredType } else { 'Unknown' }
+        if (-not $componentTypeCounts.Contains($typeName)) { $componentTypeCounts[$typeName] = 0 }
+        $componentTypeCounts[$typeName] = [int]$componentTypeCounts[$typeName] + 1
+    }
+}
+$rootMotion = if ($rootMotionReport) {
+    Get-Content -LiteralPath $rootMotionReport -Raw -Encoding UTF8 | ConvertFrom-Json
 } else { $null }
 $workspace = [ordered]@{
     schema = 'endfield-character-workspace-v1'
@@ -501,6 +569,8 @@ $workspace = [ordered]@{
         root_motion = if ($rootMotionReport) { [ordered]@{
             directory = Get-WorkspaceRelative (Join-Path $output 'assets\root_motion')
             report = Get-WorkspaceRelative $rootMotionReport
+            clip_count = if ($rootMotion) { [int]$rootMotion.selected_clip_count } else { 0 }
+            mapped_clip_count = if ($rootMotion) { [int]$rootMotion.mapped_layout_count } else { 0 }
         } } else { $null }
     }
     runtime = [ordered]@{
@@ -510,6 +580,16 @@ $workspace = [ordered]@{
         character_unresolved_reference_count = if ($animationGraph) {
             [int]$animationGraph.character_unresolved_reference_count
         } else { $null }
+        timeline_binding_count = if ($animationGraph) {
+            @($animationGraph.matching_mono_behaviours | Where-Object {
+                $_.inferred_type -eq 'UnityEngine.Timeline.AnimationPlayableAsset'
+            }).Count
+        } else { 0 }
+        graph_behaviour_count = if ($animationGraph) {
+            [int]$animationGraph.matching_mono_behaviour_count
+        } else { 0 }
+        component_count = $componentCount
+        component_type_counts = $componentTypeCounts
         component_reports = @($componentReports | ForEach-Object { Get-WorkspaceRelative $_ })
     }
     blender = [ordered]@{

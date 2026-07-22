@@ -65,10 +65,22 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
                             "blend": "assets/model/model.blend",
                             "fbx": "assets/model/model.fbx",
                             "material_properties": "assets/model/material_properties.json",
+                            "material_count": 3,
+                            "texture_count": 7,
                         },
                         "animations": {
                             "directory": "assets/animations",
                             "report": "reports/animation_export.json",
+                        },
+                    },
+                    "bundles": {"runtime_external": {"extracted_count": 4}},
+                    "runtime": {
+                        "character_unresolved_reference_count": 0,
+                        "timeline_binding_count": 2,
+                        "component_count": 5,
+                        "component_type_counts": {
+                            "MagicaBoneCloth": 2,
+                            "RootMotion.FinalIK.LookAtIK": 1,
                         },
                     },
                 }
@@ -84,6 +96,19 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
             self.assertEqual(result.character_id, "test")
             self.assertEqual(len(result.animations), 1)
             self.assertEqual(result.animations[0].source.name, "A_test_42.anim")
+            self.assertEqual(result.animations[0].category, "body")
+            self.assertEqual(result.material_count, 3)
+            self.assertEqual(result.runtime_bundle_count, 4)
+            self.assertEqual(result.component_type_counts, (
+                ("MagicaBoneCloth", 2),
+                ("RootMotion.FinalIK.LookAtIK", 1),
+            ))
+
+    def test_classifies_non_body_animation_targets(self):
+        self.assertEqual(MODULE.classify_animation("A_widget_yvonne_idle"), "attachment")
+        self.assertEqual(MODULE.classify_animation("A_fx_yvonne_float"), "effects")
+        self.assertEqual(MODULE.classify_animation("P_yvonne_timeline"), "playable")
+        self.assertEqual(MODULE.classify_animation("A_actor_yvonne_onlycloth_idle"), "secondary")
 
     def test_rejects_paths_outside_workspace(self):
         with tempfile.TemporaryDirectory() as temp:

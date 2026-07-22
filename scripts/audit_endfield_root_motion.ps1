@@ -6,6 +6,7 @@ param(
     [string]$OutputPath,
     [Parameter(Mandatory = $true)]
     [string]$ReportPath,
+    [string[]]$AdditionalBundlePath,
     [string]$ClipRegex = '(?i)yvonne'
 )
 
@@ -33,9 +34,10 @@ if (-not (Test-Path -LiteralPath $assets)) {
     if ($LASTEXITCODE -ne 0) { throw "Root motion audit restore failed with exit code $LASTEXITCODE" }
 }
 
-dotnet run --project $project -c Release --no-restore -- `
-    --input $input `
-    --output $output `
-    --report $report `
-    --clip-regex $ClipRegex
+$arguments = @('--input', $input, '--output', $output, '--report', $report, '--clip-regex', $ClipRegex)
+if ($AdditionalBundlePath) {
+    $additional = @($AdditionalBundlePath | ForEach-Object { (Resolve-Path -LiteralPath $_).Path }) -join ';'
+    $arguments += @('--additional-input', $additional)
+}
+dotnet run --project $project -c Release --no-restore -- @arguments
 if ($LASTEXITCODE -ne 0) { throw "Root motion audit failed with exit code $LASTEXITCODE" }

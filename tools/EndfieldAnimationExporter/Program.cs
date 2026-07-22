@@ -7,16 +7,28 @@ if (!options.TryGetValue("input", out var input) ||
     !options.TryGetValue("output", out var output) ||
     !options.TryGetValue("name-contains", out var nameContains))
 {
-    Console.Error.WriteLine("Usage: EndfieldAnimationExporter --input <bundle-dir> --output <dir> --name-contains <token> [--report <json>]");
+    Console.Error.WriteLine("Usage: EndfieldAnimationExporter --input <bundle-dir> --output <dir> --name-contains <token> [--additional-input <bundle-dir>] [--report <json>]");
     return 2;
 }
 
 input = Path.GetFullPath(input);
 output = Path.GetFullPath(output);
 var reportPath = Path.GetFullPath(options.GetValueOrDefault("report", Path.Combine(output, "export_report.json")));
-var files = Directory.Exists(input)
-    ? Directory.GetFiles(input, "*.ab", SearchOption.AllDirectories).OrderBy(path => path).ToArray()
-    : new[] { input };
+var inputs = new[] { input }
+    .Concat(options.TryGetValue("additional-input", out var additionalInput)
+        ? additionalInput.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(Path.GetFullPath)
+        : Array.Empty<string>())
+    .Distinct(StringComparer.OrdinalIgnoreCase)
+    .ToArray();
+var files = inputs
+    .SelectMany(path => Directory.Exists(path)
+        ? Directory.GetFiles(path, "*.ab", SearchOption.AllDirectories)
+        : new[] { path })
+    .GroupBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+    .Select(group => group.First())
+    .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+    .ToArray();
 if (files.Length == 0)
 {
     Console.Error.WriteLine($"No .ab files found under {input}");
@@ -76,7 +88,9 @@ foreach (var clip in clips)
 
 var report = new
 {
+    schema = "endfield-animation-export-v2",
     input,
+    inputs,
     output,
     name_contains = nameContains,
     bundle_file_count = files.Length,

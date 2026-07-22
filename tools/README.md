@@ -42,6 +42,7 @@
   需要保留中间结果时显式使用 `-AllowUnknownPaths`。
 - `EndfieldAnimationExporter/` 与 `../scripts/export_endfield_character.ps1`：把一组候选 Bundle 一次性装入同一个
   `AssetsManager`，让 Avatar、Animator 和层级依赖参与路径哈希还原，再按角色 token 导出 `.anim` 和 JSON 报告。
+  正式工作区会把 animation/hierarchy、model closure 和 runtime external closure 一起加载，并按 Bundle basename 去重；
   逐 Bundle 调用普通 CLI 会清空对象图，不能用于最终角色动画导出。
 - `EndfieldComponentInventory/` 与 `../scripts/inventory_endfield_components.ps1`：按宿主 GameObject 正则筛选
   MonoBehaviour，导出终末地 TypeTree 字段、源 Bundle、推断组件类型和同 CAB 的 PPtr 对象名；即使公共 MonoScript
@@ -52,7 +53,8 @@
   与角色名称范围内的 unresolved 计数，避免把同一候选集中的场景 Animator 噪声误报成角色缺失。
 - `EndfieldRootMotionAudit/` 与 `../scripts/audit_endfield_root_motion.ps1`：把 `RootMotionBufferData` 作为标量 ACL
   逐帧解码，同时保留原始 `.acl`；用 RootPos/Rot/Scale 索引恢复 generic root 子轨，再用 `m_IndexArray` 连续前缀
-  恢复 Motion/Root/左右脚 humanoid 通道。组合维数必须与 ACL/序列化轨数同时一致，否则才退回 raw-only。
+  恢复 Motion/Root/左右脚 humanoid 通道。正式审计与动画导出共享 animation/model/runtime 三类去重输入；组合维数必须与
+  ACL/序列化轨数同时一致，否则才退回 raw-only。
 - `EndfieldCabIndex/` 与 `../scripts/index_endfield_cabs.ps1`：把一批 `.ab` 装入同一个 AnimeStudio
   `AssetsManager`，输出每个物理 Bundle 的真实 SerializedFile CAB 名、对象数和外部 CAB 引用；用于把 VFS
   字符串候选从“引用者”与“目标资产承载包”中区分出来。
@@ -82,7 +84,8 @@
 - `../profiles/endfield/characters/`：版本锁定的角色选择描述。Profile 记录 build ID、VFS group、模型根/PathID、Manifest
   种子和已验证补充 Bundle；它是可审计的角色入口，不把全局 VFS 候选硬编码进 Blender 插件。
 - `../blender_addons/endfield_character_workspace/`：最小 Blender 4.4+ 插件。打开工作区的材质化模型后，通过 Sidebar 的
-  `Endfield` 面板按名称筛选并加载单条动画；它复用 RuriRipperImporter 的磁盘快路径和骨架路径匹配门禁，拒绝外部骨架或
+  `Endfield` 面板按 Body/Secondary/Attachment/Effects/Playable 类别和名称筛选并加载单条动画，同时显示 runtime closure、
+  Timeline、MC1 cloth/collider 和 LookAtIK 摘要；它复用 RuriRipperImporter 的磁盘快路径和骨架路径匹配门禁，拒绝外部骨架或
   float-only 片段强行套到主体模型。`../scripts/validate_endfield_workspace_addon.ps1` 提供无头注册回归。
   该验证器也可传入 `-WorkspacePath` 与 `-AnimationName`，实际打开工作区模型并构建一个 Action；成功报告记录 Blender 版本、
   骨架数、Action 数、帧范围和路径匹配状态。

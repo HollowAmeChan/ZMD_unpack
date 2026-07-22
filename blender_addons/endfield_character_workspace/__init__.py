@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Endfield Character Workspace",
     "author": "Local research workflow",
-    "version": (0, 1, 0),
+    "version": (0, 2, 0),
     "blender": (4, 4, 0),
     "location": "View3D > Sidebar > Endfield",
     "description": "Open one extracted character and load animations on demand",
@@ -15,7 +15,12 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, PointerProperty, StringProperty
 from bpy.types import AddonPreferences, Operator, Panel, PropertyGroup
 
-from .workspace import WorkspaceError, find_importer_root, load_workspace
+from .workspace import (
+    ANIMATION_CATEGORY_LABELS,
+    WorkspaceError,
+    find_importer_root,
+    load_workspace,
+)
 
 
 def _workspace(context):
@@ -28,17 +33,29 @@ def _animation_items(self, context):
     except (WorkspaceError, OSError):
         return [("", "No workspace", "Load a valid workspace.json")]
     needle = self.animation_filter.casefold().strip()
+    category = self.animation_category
     items = []
     for index, record in enumerate(workspace.animations):
+        if category != "all" and record.category != category:
+            continue
         if needle and needle not in record.name.casefold():
             continue
-        items.append((str(index), record.name, record.source.name))
+        label = ANIMATION_CATEGORY_LABELS.get(record.category, record.category.title())
+        items.append((str(index), f"[{label}] {record.name}", record.source.name))
     return items or [("", "No matching animation", "Change the animation filter")]
 
 
 class EndfieldWorkspaceProperties(PropertyGroup):
     workspace_path: StringProperty(name="Workspace", subtype="FILE_PATH")
     animation_filter: StringProperty(name="Filter")
+    animation_category: EnumProperty(name="Target", items=(
+        ("all", "All", "Show every exported animation"),
+        ("body", "Body", "Main character body rig"),
+        ("secondary", "Secondary", "Cloth, hair, tail, or deco animation"),
+        ("attachment", "Attachment", "Separate widget or accessory target"),
+        ("effects", "Effects / Float", "Effect or float-property animation"),
+        ("playable", "Playable", "Timeline or playable animation asset"),
+    ), default="all")
     selected_animation: EnumProperty(name="Animation", items=_animation_items)
     status: StringProperty(name="Status")
 
@@ -65,7 +82,7 @@ class ENDFIELD_OT_LoadWorkspace(Operator):
             return {"CANCELLED"}
         state.status = (
             f"{workspace.display_name}: {len(workspace.animations)} animations, "
-            f"build {workspace.build_id}"
+            f"{workspace.runtime_bundle_count} runtime bundles, build {workspace.build_id}"
         )
         self.report({"INFO"}, state.status)
         return {"FINISHED"}
@@ -182,8 +199,51 @@ class ENDFIELD_PT_CharacterWorkspace(Panel):
         row.operator("endfield.load_character_workspace", icon="FILE_REFRESH")
         row.operator("endfield.open_materialized_model", icon="FILE_BLEND")
         layout.separator()
+        try:
+            workspace = _workspace(context)
+        except (WorkspaceError, OSError):
+            workspace = None
+        if workspace is not None:
+            layout.label(
+                text=f"Model: {workspace.material_count} materials, {workspace.texture_count} textures",
+                icon="MATERIAL",
+            )
+            resolved = workspace.character_unresolved_reference_count
+            reference_text = "not audited" if resolved is None else str(resolved)
+            layout.label(
+                text=f"Runtime: {workspace.runtime_bundle_count} bundles, {reference_text} character refs unresolved",
+                icon="LINKED" if resolved == 0 else "ERROR",
+            )
+            layout.label(
+                text=f"Timeline: {workspace.timeline_binding_count} bindings; components: {workspace.component_count}",
+                icon="TIME",
+            )
+            component_counts = dict(workspace.component_type_counts)
+            cloth = component_counts.get("MagicaBoneCloth", 0)
+            colliders = component_counts.get("MagicaCapsuleCollider", 0)
+            lookat = component_counts.get("RootMotion.FinalIK.LookAtIK", 0)
+            if cloth or colliders or lookat:
+                layout.label(
+                    text=f"MC1: {cloth} cloth, {colliders} colliders; LookAt: {lookat}",
+                    icon="PHYSICS",
+                )
+            counts = dict(workspace.animation_category_counts)
+            layout.label(
+                text=(f"Actions: {counts.get('body', 0)} body, {counts.get('secondary', 0)} secondary, "
+                      f"{counts.get('attachment', 0)} attachment"),
+                icon="ACTION",
+            )
+        layout.separator()
+        layout.prop(state, "animation_category")
         layout.prop(state, "animation_filter", icon="VIEWZOOM")
         layout.prop(state, "selected_animation")
+        if workspace is not None and state.selected_animation:
+            try:
+                selected = workspace.animations[int(state.selected_animation)]
+                target = ANIMATION_CATEGORY_LABELS.get(selected.category, selected.category.title())
+                layout.label(text=f"Target: {target}", icon="ARMATURE_DATA")
+            except (ValueError, IndexError):
+                pass
         layout.operator("endfield.load_selected_animation", icon="ACTION")
         if state.status:
             layout.label(text=state.status, icon="INFO")

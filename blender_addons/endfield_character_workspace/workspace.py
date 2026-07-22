@@ -16,6 +16,30 @@ class AnimationRecord:
     name: str
     path_id: int | None
     source: Path
+    category: str
+    source_asset_file: str
+
+
+ANIMATION_CATEGORY_LABELS = {
+    "body": "Body",
+    "secondary": "Secondary",
+    "attachment": "Attachment",
+    "effects": "Effects / Float",
+    "playable": "Playable",
+}
+
+
+def classify_animation(name: str) -> str:
+    lowered = name.casefold()
+    if lowered.startswith("a_widget_"):
+        return "attachment"
+    if lowered.startswith("a_fx_"):
+        return "effects"
+    if lowered.startswith("p_"):
+        return "playable"
+    if any(marker in lowered for marker in ("onlycloth", "_cloth_", "_hair_", "_tail_", "_deco_")):
+        return "secondary"
+    return "body"
 
 
 @dataclass(frozen=True)
@@ -30,6 +54,14 @@ class CharacterWorkspace:
     material_properties: Path
     animation_report: Path
     animations: tuple[AnimationRecord, ...]
+    material_count: int
+    texture_count: int
+    runtime_bundle_count: int
+    character_unresolved_reference_count: int | None
+    timeline_binding_count: int
+    component_count: int
+    component_type_counts: tuple[tuple[str, int], ...]
+    animation_category_counts: tuple[tuple[str, int], ...]
 
 
 def _inside(root: Path, value: str, label: str, *, file=True) -> Path:
@@ -65,6 +97,9 @@ def load_workspace(path: str | Path) -> CharacterWorkspace:
     assets = document.get("assets") or {}
     model = assets.get("model") or {}
     animations = assets.get("animations") or {}
+    bundles = document.get("bundles") or {}
+    runtime_external = bundles.get("runtime_external") or {}
+    runtime = document.get("runtime") or {}
     model_blend = _inside(root, model.get("blend"), "model Blend")
     model_fbx = _inside(root, model.get("fbx"), "model FBX")
     material_properties = _inside(
@@ -111,9 +146,21 @@ def load_workspace(path: str | Path) -> CharacterWorkspace:
                 name=str(name),
                 path_id=record.get("m_PathID"),
                 source=source,
+                category=classify_animation(str(name)),
+                source_asset_file=str(record.get("source_asset_file") or ""),
             )
         )
     records.sort(key=lambda item: (item.name.casefold(), item.path_id or 0))
+    category_counts = {
+        category: sum(record.category == category for record in records)
+        for category in ANIMATION_CATEGORY_LABELS
+    }
+    component_type_counts = tuple(sorted(
+        ((str(name), int(count)) for name, count in
+         (runtime.get("component_type_counts") or {}).items()),
+        key=lambda item: item[0].casefold(),
+    ))
+    unresolved = runtime.get("character_unresolved_reference_count")
     return CharacterWorkspace(
         workspace_json=workspace_json,
         root=root,
@@ -125,6 +172,14 @@ def load_workspace(path: str | Path) -> CharacterWorkspace:
         material_properties=material_properties,
         animation_report=animation_report,
         animations=tuple(records),
+        material_count=int(model.get("material_count", 0)),
+        texture_count=int(model.get("texture_count", 0)),
+        runtime_bundle_count=int(runtime_external.get("extracted_count", 0)),
+        character_unresolved_reference_count=(int(unresolved) if unresolved is not None else None),
+        timeline_binding_count=int(runtime.get("timeline_binding_count", 0)),
+        component_count=int(runtime.get("component_count", 0)),
+        component_type_counts=component_type_counts,
+        animation_category_counts=tuple(category_counts.items()),
     )
 
 

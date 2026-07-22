@@ -6,6 +6,7 @@ param(
     [string]$OutputPath,
     [Parameter(Mandatory = $true)]
     [string]$CharacterToken,
+    [string[]]$AdditionalBundlePath,
     [string]$ReportPath
 )
 
@@ -31,9 +32,15 @@ if (-not (Test-Path -LiteralPath $assets)) {
     if ($LASTEXITCODE -ne 0) { throw "Exporter restore failed with exit code $LASTEXITCODE" }
 }
 
-dotnet run --project $project -c Release --no-restore -- `
-    --input $input `
-    --output $output `
-    --name-contains $CharacterToken `
-    --report $ReportPath
+$arguments = @(
+    '--input', $input,
+    '--output', $output,
+    '--name-contains', $CharacterToken,
+    '--report', $ReportPath
+)
+if ($AdditionalBundlePath) {
+    $additional = @($AdditionalBundlePath | ForEach-Object { (Resolve-Path -LiteralPath $_).Path }) -join ';'
+    $arguments += @('--additional-input', $additional)
+}
+dotnet run --project $project -c Release --no-restore -- @arguments
 if ($LASTEXITCODE -ne 0) { throw "Character animation export failed with exit code $LASTEXITCODE" }

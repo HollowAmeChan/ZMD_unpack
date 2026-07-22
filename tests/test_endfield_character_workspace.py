@@ -122,7 +122,7 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
     def test_classifies_non_body_animation_targets(self):
         self.assertEqual(MODULE.classify_animation("A_widget_yvonne_idle"), "attachment")
         self.assertEqual(MODULE.classify_animation("A_fx_yvonne_float"), "effects")
-        self.assertEqual(MODULE.classify_animation("P_yvonne_timeline"), "playable")
+        self.assertEqual(MODULE.classify_animation("P_yvonne_effect"), "effect_asset")
         self.assertEqual(MODULE.classify_animation("A_actor_yvonne_onlycloth_idle"), "secondary")
 
     def test_maps_attachment_animation_prefix_to_target(self):

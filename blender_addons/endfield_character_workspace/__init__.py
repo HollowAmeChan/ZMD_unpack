@@ -63,7 +63,7 @@ class EndfieldWorkspaceProperties(PropertyGroup):
         ("secondary", "Secondary", "Cloth, hair, tail, or deco animation"),
         ("attachment", "Attachment", "Separate widget or accessory target"),
         ("effects", "Effects / Float", "Effect or float-property animation"),
-        ("playable", "Playable", "Timeline or playable animation asset"),
+        ("effect_asset", "Effect Asset", "Effect prefab animation asset"),
     ), default="all")
     selected_animation: EnumProperty(name="Animation", items=_animation_items)
     status: StringProperty(name="Status")

@@ -86,7 +86,7 @@
   种子、已验证补充 Bundle，以及附件根/PathID/Bundle 种子/动作前缀；它是可审计的角色入口，不把全局 VFS 候选硬编码进
   Blender 插件。工作区会为每个附件生成独立 manifest 闭包和材质化模型。
 - `../blender_addons/endfield_character_workspace/`：最小 Blender 4.4+ 插件。打开工作区的材质化模型后，通过 Sidebar 的
-  `Endfield` 面板按 Body/Secondary/Attachment/Effects/Playable 类别和名称筛选并加载单条动画，同时显示 runtime closure、
+  `Endfield` 面板按 Body/Secondary/Attachment/Effects/Effect Asset 类别和名称筛选并加载单条动画，同时显示 runtime closure、
   Timeline、MC1 cloth/collider 和 LookAtIK 摘要；它复用 RuriRipperImporter 的磁盘快路径和骨架路径匹配门禁，拒绝外部骨架或
   float-only 片段强行套到主体模型。Profile 动作前缀命中附件时，`Open Target` 自动打开对应附件 Blend；否则打开主体模型。
   `../scripts/validate_endfield_workspace_addon.ps1` 提供无头注册回归。

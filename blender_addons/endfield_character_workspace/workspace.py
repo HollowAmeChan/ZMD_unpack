@@ -36,7 +36,7 @@ ANIMATION_CATEGORY_LABELS = {
     "secondary": "Secondary",
     "attachment": "Attachment",
     "effects": "Effects / Float",
-    "playable": "Playable",
+    "effect_asset": "Effect Asset",
 }
 
 
@@ -47,7 +47,7 @@ def classify_animation(name: str) -> str:
     if lowered.startswith("a_fx_"):
         return "effects"
     if lowered.startswith("p_"):
-        return "playable"
+        return "effect_asset"
     if any(marker in lowered for marker in ("onlycloth", "_cloth_", "_hair_", "_tail_", "_deco_")):
         return "secondary"
     return "body"

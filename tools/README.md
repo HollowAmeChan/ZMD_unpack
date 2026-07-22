@@ -18,6 +18,10 @@
   `Endfield_Data` 目录联接，不写入原始安装。
 - `../scripts/prepare_ruri_typetree.ps1`：转换 EndField TypeTree，检查四个 AssemblyDumper 前置工件，
   运行锁定版本的 Ruri AssemblyDumper，并部署 `Ruri.SourceGenerated.dll`。
+- `../scripts/prepare_studiodev.ps1`：校验仓库根目录 `StudioDev-main.zip` 的已知 SHA-256，解压到
+  `work/upstream/StudioDev/` 并构建 net8.0 CLI。
+- `../scripts/run_studiodev_endfield.ps1`：固定选择 `ArknightsEndfield`，用于导出已经恢复为标准
+  UnityFS/SerializedFile 的终末地 `AnimationClip`；对当前缺少 UnityFS 头/块表的 VFS 切片会先给出警告。
 
 ## 实验性工具
 

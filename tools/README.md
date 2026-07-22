@@ -22,6 +22,12 @@
   `work/upstream/StudioDev/` 并构建 net8.0 CLI。
 - `../scripts/run_studiodev_endfield.ps1`：固定选择 `ArknightsEndfield`，用于导出已经恢复为标准
   UnityFS/SerializedFile 的终末地 `AnimationClip`；对当前缺少 UnityFS 头/块表的 VFS 切片会先给出警告。
+- `../scripts/prepare_animestudio_endfield.ps1`：锁定 `EIHRTeam/AnimeStudio` 提交
+  `1fbe5a570976d1f05db514993b4e1697e43cfa5d` 和本机 Ruri `3c7b4292dba07fe98b965cb02577e3b06c97bfeb`，
+  应用 `patches/animestudio-endfield-acl.patch`，构建支持终末地 `0xac11ac11` ACL 的 net10 CLI。
+- `../scripts/export_endfield_animations.ps1`：对当前 VFS 解出的 `.ab` 直接导出 `AnimationClip`；
+  自动校验曲线数、路径数、关键帧数、未解析 `path_<hash>` 和 NaN/Infinity。默认发现未解析路径即失败，
+  需要保留中间结果时显式使用 `-AllowUnknownPaths`。
 
 ## 实验性工具
 

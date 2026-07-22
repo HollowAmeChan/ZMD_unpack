@@ -68,6 +68,7 @@ if ($PlanOnly) {
             'extract-animation-hierarchy-bundles',
             'extract-model-manifest-closure',
             'materialize-model-and-textures',
+            'materialize-profile-attachment-targets',
             'export-character-animation-clips',
             'audit-animation-paths',
             'export-root-motion-and-base-runtime-graph',
@@ -248,6 +249,61 @@ if (-not ($Resume -and (Test-Path -LiteralPath $modelFlowReport))) {
     & (Join-Path $PSScriptRoot 'extract_endfield_model_materialized.ps1') @modelArgs
 }
 $modelFlow = Get-Content -LiteralPath $modelFlowReport -Raw -Encoding UTF8 | ConvertFrom-Json
+
+$attachmentAssets = @()
+foreach ($attachment in @($profile.attachments)) {
+    $attachmentId = [string]$attachment.id
+    if ($attachmentId -notmatch '^[a-z0-9][a-z0-9_-]*$' -or
+        -not $attachment.root_name -or -not $attachment.bundle_seeds) {
+        throw "Invalid attachment entry in character profile: $attachmentId"
+    }
+    $attachmentBundles = Join-Path $output ("source\bundles\attachments\{0}" -f $attachmentId)
+    $attachmentOutput = Join-Path $output ("assets\attachments\{0}" -f $attachmentId)
+    $attachmentWork = Join-Path $work ("attachments\{0}" -f $attachmentId)
+    foreach ($directory in @($attachmentBundles, $attachmentOutput, $attachmentWork)) {
+        New-Item -ItemType Directory -Force -Path $directory | Out-Null
+    }
+    $attachmentExtractReport = Join-Path $attachmentBundles 'extract_report.json'
+    if (-not ($Resume -and (Test-Path -LiteralPath $attachmentExtractReport))) {
+        $attachmentClosureArgs = @{
+            VfsPath = $vfs
+            ManifestPath = $manifestPath
+            BundleName = @($attachment.bundle_seeds)
+            OutputPath = $attachmentBundles
+            WorkPath = (Join-Path $attachmentWork 'manifest_closure')
+        }
+        if ($NoBuild) { $attachmentClosureArgs.NoBuild = $true }
+        & (Join-Path $PSScriptRoot 'extract_endfield_manifest_closure.ps1') @attachmentClosureArgs
+    }
+    $attachmentFlowReport = Join-Path $attachmentOutput 'materialized_flow_report.json'
+    if (-not ($Resume -and (Test-Path -LiteralPath $attachmentFlowReport))) {
+        $attachmentModelArgs = @{
+            BundlePath = $attachmentBundles
+            OutputPath = $attachmentOutput
+            RootName = [string]$attachment.root_name
+            PathId = [long]$attachment.path_id
+            BlenderPath = $BlenderPath
+        }
+        if ($NoBuild) { $attachmentModelArgs.NoBuild = $true }
+        & (Join-Path $PSScriptRoot 'extract_endfield_model_materialized.ps1') @attachmentModelArgs
+    }
+    $attachmentFlow = Get-Content -LiteralPath $attachmentFlowReport -Raw -Encoding UTF8 | ConvertFrom-Json
+    $attachmentAssets += [ordered]@{
+        id = $attachmentId
+        display_name = if ($attachment.display_name) { [string]$attachment.display_name } else { $attachmentId }
+        root_name = [string]$attachment.root_name
+        path_id = [long]$attachment.path_id
+        animation_prefixes = @($attachment.animation_prefixes)
+        bundle_directory = Get-WorkspaceRelative $attachmentBundles
+        bundle_count = @(Get-ChildItem -LiteralPath $attachmentBundles -File -Filter '*.ab').Count
+        extraction_report = Get-WorkspaceRelative $attachmentExtractReport
+        fbx = Get-WorkspaceRelative $attachmentFlow.fbx
+        blend = Get-WorkspaceRelative $attachmentFlow.blend
+        material_properties = Get-WorkspaceRelative $attachmentFlow.material_properties
+        report = Get-WorkspaceRelative $attachmentFlowReport
+        material_count = [int]$attachmentFlow.contracts.material_count
+    }
+}
 
 $animationOutput = Join-Path $output 'assets\animations'
 $animationExportReport = Join-Path $reports 'animation_export.json'
@@ -558,6 +614,7 @@ $workspace = [ordered]@{
             texture_count = [int](Get-Content -LiteralPath $modelFlow.export_report -Raw -Encoding UTF8 | ConvertFrom-Json).texture_count
             base_color_connected = [int]$modelFlow.contracts.base_color_connected
         }
+        attachments = @($attachmentAssets)
         animations = [ordered]@{
             directory = Get-WorkspaceRelative $animationOutput
             report = Get-WorkspaceRelative $animationExportReport
@@ -605,6 +662,8 @@ $workspace = [ordered]@{
         animation_values_finite = ($pathAudit.nonfinite_value_file_count -eq 0)
         model_materialized = [bool]$modelFlow.contracts.reopened_blend
         missing_texture_file_count = [int]$modelFlow.contracts.missing_texture_file_count
+        attachment_target_count = $attachmentAssets.Count
+        attachments_materialized = @($attachmentAssets).Count -eq @($profile.attachments).Count
         character_runtime_references_resolved = if ($animationGraph) {
             [int]$animationGraph.character_unresolved_reference_count -eq 0
         } else { $null }
@@ -630,6 +689,7 @@ $manifestLines = @(
     "- Model closure bundles: $(@(Get-ChildItem -LiteralPath $modelBundles -File -Filter '*.ab').Count)",
     "- Runtime external closure bundles: $(@(Get-ChildItem -LiteralPath $runtimeExternal -File -Filter '*.ab').Count)",
     "- Model materials/textures: $($modelFlow.contracts.material_count)/$((Get-Content -LiteralPath $modelFlow.export_report -Raw -Encoding UTF8 | ConvertFrom-Json).texture_count)",
+    "- Materialized attachment targets: $($attachmentAssets.Count)",
     "- Exported clips: $($animationExport.exported_clip_count)",
     "- Character-scoped unresolved runtime references: $(if ($animationGraph) { $animationGraph.character_unresolved_reference_count } else { 'not audited' })",
     "- Blender actions: on-demand; no batch ``.blend`` generation",

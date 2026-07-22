@@ -9,7 +9,8 @@ if (!options.TryGetValue("input", out var input) ||
 {
     Console.Error.WriteLine(
         "Usage: EndfieldModelExporter --input <bundle-dir> --output <dir> " +
-        "--root-name <exact-name> [--path-id <id>] [--report <json>] [--list-only true]");
+        "--root-name <exact-name> [--additional-input <bundle-dir>] " +
+        "[--path-id <id>] [--report <json>] [--list-only true]");
     return 2;
 }
 
@@ -20,9 +21,21 @@ var listOnly = ParseBool(options.GetValueOrDefault("list-only", "false"), "list-
 long? selectedPathId = options.TryGetValue("path-id", out var pathIdText)
     ? long.Parse(pathIdText, System.Globalization.CultureInfo.InvariantCulture)
     : null;
-var files = Directory.Exists(input)
-    ? Directory.GetFiles(input, "*.ab", SearchOption.AllDirectories).OrderBy(path => path).ToArray()
-    : new[] { input };
+var inputs = new[] { input }
+    .Concat(options.TryGetValue("additional-input", out var additionalInput)
+        ? additionalInput.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(Path.GetFullPath)
+        : Array.Empty<string>())
+    .Distinct(StringComparer.OrdinalIgnoreCase)
+    .ToArray();
+var files = inputs
+    .SelectMany(path => Directory.Exists(path)
+        ? Directory.GetFiles(path, "*.ab", SearchOption.AllDirectories)
+        : new[] { path })
+    .GroupBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+    .Select(group => group.First())
+    .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+    .ToArray();
 if (files.Length == 0)
 {
     Console.Error.WriteLine($"No .ab files found under {input}");
@@ -155,6 +168,7 @@ var report = new
 {
     schema = "endfield-model-export-v1",
     input,
+    inputs,
     output,
     root_name = rootName,
     requested_path_id = selectedPathId,

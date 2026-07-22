@@ -18,6 +18,17 @@ class AnimationRecord:
     source: Path
     category: str
     source_asset_file: str
+    target_id: str
+
+
+@dataclass(frozen=True)
+class AttachmentRecord:
+    id: str
+    display_name: str
+    blend: Path
+    fbx: Path
+    material_properties: Path
+    animation_prefixes: tuple[str, ...]
 
 
 ANIMATION_CATEGORY_LABELS = {
@@ -54,6 +65,7 @@ class CharacterWorkspace:
     material_properties: Path
     animation_report: Path
     animations: tuple[AnimationRecord, ...]
+    attachments: tuple[AttachmentRecord, ...]
     material_count: int
     texture_count: int
     runtime_bundle_count: int
@@ -97,6 +109,7 @@ def load_workspace(path: str | Path) -> CharacterWorkspace:
     assets = document.get("assets") or {}
     model = assets.get("model") or {}
     animations = assets.get("animations") or {}
+    attachment_documents = assets.get("attachments") or []
     bundles = document.get("bundles") or {}
     runtime_external = bundles.get("runtime_external") or {}
     runtime = document.get("runtime") or {}
@@ -109,6 +122,25 @@ def load_workspace(path: str | Path) -> CharacterWorkspace:
         root, animations.get("directory"), "animation directory", file=False
     )
     animation_report = _inside(root, animations.get("report"), "animation report")
+    attachment_records = []
+    attachment_ids = set()
+    for attachment in attachment_documents:
+        attachment_id = str(attachment.get("id") or "")
+        if not attachment_id or attachment_id in attachment_ids:
+            raise WorkspaceError(f"Invalid or duplicate attachment id: {attachment_id}")
+        attachment_ids.add(attachment_id)
+        attachment_records.append(AttachmentRecord(
+            id=attachment_id,
+            display_name=str(attachment.get("display_name") or attachment_id),
+            blend=_inside(root, attachment.get("blend"), f"attachment {attachment_id} Blend"),
+            fbx=_inside(root, attachment.get("fbx"), f"attachment {attachment_id} FBX"),
+            material_properties=_inside(
+                root,
+                attachment.get("material_properties"),
+                f"attachment {attachment_id} material properties",
+            ),
+            animation_prefixes=tuple(str(value) for value in attachment.get("animation_prefixes") or []),
+        ))
     try:
         report = json.loads(animation_report.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError) as error:
@@ -148,6 +180,11 @@ def load_workspace(path: str | Path) -> CharacterWorkspace:
                 source=source,
                 category=classify_animation(str(name)),
                 source_asset_file=str(record.get("source_asset_file") or ""),
+                target_id=next((
+                    attachment.id
+                    for attachment in attachment_records
+                    if any(str(name).startswith(prefix) for prefix in attachment.animation_prefixes)
+                ), "body"),
             )
         )
     records.sort(key=lambda item: (item.name.casefold(), item.path_id or 0))
@@ -172,6 +209,7 @@ def load_workspace(path: str | Path) -> CharacterWorkspace:
         material_properties=material_properties,
         animation_report=animation_report,
         animations=tuple(records),
+        attachments=tuple(attachment_records),
         material_count=int(model.get("material_count", 0)),
         texture_count=int(model.get("texture_count", 0)),
         runtime_bundle_count=int(runtime_external.get("extracted_count", 0)),

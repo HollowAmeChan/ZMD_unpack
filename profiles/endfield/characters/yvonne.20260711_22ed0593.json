@@ -28,6 +28,20 @@
       "8d09437156f2f65a657ab576.ab"
     ]
   },
+  "attachments": [
+    {
+      "id": "widget_01",
+      "display_name": "Widget 01",
+      "root_name": "Att_widget_yvonne_postmodel",
+      "path_id": -4773702704922119577,
+      "bundle_seeds": [
+        "61a86d7ca7f0d110ff9ad6fb.ab"
+      ],
+      "animation_prefixes": [
+        "A_widget_yvonne_01_"
+      ]
+    }
+  ],
   "runtime": {
     "clip_regex": "(?i)yvonne",
     "component_queries": [

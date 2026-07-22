@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory = $true)]
     [string]$BundlePath,
+    [string[]]$AdditionalBundlePath,
     [Parameter(Mandatory = $true)]
     [string]$OutputPath,
     [Parameter(Mandatory = $true)]
@@ -42,6 +43,9 @@ $exportArgs = @{
     OutputPath = $output
     RootName = $RootName
     ReportPath = $ExportReportPath
+}
+if ($AdditionalBundlePath) {
+    $exportArgs.AdditionalBundlePath = $AdditionalBundlePath
 }
 if ($PSBoundParameters.ContainsKey('PathId')) {
     $exportArgs.PathId = $PathId

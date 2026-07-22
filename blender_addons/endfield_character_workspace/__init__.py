@@ -45,6 +45,15 @@ def _animation_items(self, context):
     return items or [("", "No matching animation", "Change the animation filter")]
 
 
+def _selected_record(state, workspace):
+    if not state.selected_animation:
+        raise WorkspaceError("Select an animation first")
+    try:
+        return workspace.animations[int(state.selected_animation)]
+    except (ValueError, IndexError) as error:
+        raise WorkspaceError("The selected animation is no longer available") from error
+
+
 class EndfieldWorkspaceProperties(PropertyGroup):
     workspace_path: StringProperty(name="Workspace", subtype="FILE_PATH")
     animation_filter: StringProperty(name="Filter")
@@ -111,6 +120,48 @@ class ENDFIELD_OT_OpenMaterializedModel(Operator):
         return {"FINISHED"}
 
 
+class ENDFIELD_OT_OpenAnimationTarget(Operator):
+    bl_idname = "endfield.open_animation_target"
+    bl_label = "Open Target"
+    bl_description = "Open the body or attachment model targeted by the selected animation"
+
+    @classmethod
+    def poll(cls, context):
+        state = context.scene.endfield_workspace
+        return bool(state.workspace_path and state.selected_animation)
+
+    def execute(self, context):
+        state = context.scene.endfield_workspace
+        workspace_path = state.workspace_path
+        selected_animation = state.selected_animation
+        try:
+            workspace = load_workspace(workspace_path)
+            record = _selected_record(state, workspace)
+            if record.target_id == "body":
+                target_path = workspace.model_blend
+                target_name = "Body"
+            else:
+                target = next(
+                    (item for item in workspace.attachments if item.id == record.target_id),
+                    None,
+                )
+                if target is None:
+                    raise WorkspaceError(
+                        f"Animation target is not materialized in this workspace: {record.target_id}"
+                    )
+                target_path = target.blend
+                target_name = target.display_name
+        except WorkspaceError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        bpy.ops.wm.open_mainfile(filepath=str(target_path))
+        state = bpy.context.scene.endfield_workspace
+        state.workspace_path = str(workspace.workspace_json)
+        state.selected_animation = selected_animation
+        state.status = f"Opened {target_name} for {record.name}"
+        return {"FINISHED"}
+
+
 def _anchored_maps(armature, prefab_importer):
     maps = prefab_importer._maps_from_armature(armature)
     paths = {}
@@ -142,8 +193,7 @@ class ENDFIELD_OT_LoadAnimation(Operator):
         state = context.scene.endfield_workspace
         try:
             workspace = _workspace(context)
-            index = int(state.selected_animation)
-            record = workspace.animations[index]
+            record = _selected_record(state, workspace)
             addon_entry = context.preferences.addons.get(__package__)
             configured_importer = (
                 addon_entry.preferences.importer_root if addon_entry else ""
@@ -242,6 +292,7 @@ class ENDFIELD_PT_CharacterWorkspace(Panel):
                 selected = workspace.animations[int(state.selected_animation)]
                 target = ANIMATION_CATEGORY_LABELS.get(selected.category, selected.category.title())
                 layout.label(text=f"Target: {target}", icon="ARMATURE_DATA")
+                layout.operator("endfield.open_animation_target", icon="OUTLINER_OB_ARMATURE")
             except (ValueError, IndexError):
                 pass
         layout.operator("endfield.load_selected_animation", icon="ACTION")
@@ -254,6 +305,7 @@ classes = (
     EndfieldWorkspacePreferences,
     ENDFIELD_OT_LoadWorkspace,
     ENDFIELD_OT_OpenMaterializedModel,
+    ENDFIELD_OT_OpenAnimationTarget,
     ENDFIELD_OT_LoadAnimation,
     ENDFIELD_PT_CharacterWorkspace,
 )

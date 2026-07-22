@@ -29,6 +29,7 @@ def main():
             "scene_property": hasattr(bpy.types.Scene, "endfield_workspace"),
             "load_workspace_operator": hasattr(bpy.ops.endfield, "load_character_workspace"),
             "open_model_operator": hasattr(bpy.ops.endfield, "open_materialized_model"),
+            "open_target_operator": hasattr(bpy.ops.endfield, "open_animation_target"),
             "load_animation_operator": hasattr(bpy.ops.endfield, "load_selected_animation"),
         }
         if args.workspace:
@@ -51,10 +52,10 @@ def main():
                 raise RuntimeError(
                     f"Animation name is not unique in workspace: {args.animation_name}"
                 )
-            if bpy.ops.endfield.open_materialized_model() != {"FINISHED"}:
-                raise RuntimeError("Open Materialized Model operator did not finish")
-            state = bpy.context.scene.endfield_workspace
             state.selected_animation = str(selected[0])
+            if bpy.ops.endfield.open_animation_target() != {"FINISHED"}:
+                raise RuntimeError("Open Animation Target operator did not finish")
+            state = bpy.context.scene.endfield_workspace
             if bpy.ops.endfield.load_selected_animation() != {"FINISHED"}:
                 raise RuntimeError("Load Selected Animation operator did not finish")
             armatures = [obj for obj in bpy.context.scene.objects if obj.type == "ARMATURE"]
@@ -63,6 +64,7 @@ def main():
                 "success": bool(armatures and actions),
                 "workspace": workspace_path,
                 "animation_name": args.animation_name,
+                "target_id": workspace.animations[selected[0]].target_id,
                 "armature_count": len(armatures),
                 "action_count": len(actions),
                 "frame_start": bpy.context.scene.frame_start,

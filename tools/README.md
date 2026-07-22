@@ -70,6 +70,7 @@
   `material_properties.json`。后者保留 Unity `m_TexEnvs` 原始槽名、纹理 PPtr/解析路径、scale/offset、全部
   int/float/color、Shader PPtr、HGRP Shader 名称/属性契约和 metadata-only 尾段状态；主报告另行统计
   Material -> Texture/Shader 的深层引用解析状态及完整/metadata-only Shader 数。
+  导出器支持多个 Bundle 目录并按 basename 去重，使 Profile 声明的附件 manifest 闭包可以独立物化为 FBX/Blend。
 - `../scripts/extract_endfield_model_materialized.ps1`：模型与贴图的正式交付入口。依次调用低层模型导出器和 Blender 5.1
   材质接入器，把 FBX、全部 PNG、`material_properties.json`、贴好 Base Color 的最终 `.blend`、验证报告和统一
   `endfield-model-materialized-flow-v1` 报告放在同一输出目录。流程要求每个实际 FBX 材质都命中审计定义、所有材质槽均已
@@ -82,11 +83,13 @@
   全角色动作一次性烘焙成海量 Blender 文件。`-PlanOnly` 不要求游戏目录存在，只写 `extraction_plan.json`，不会扫描 VFS
   或创建工作区目录树。
 - `../profiles/endfield/characters/`：版本锁定的角色选择描述。Profile 记录 build ID、VFS group、模型根/PathID、Manifest
-  种子和已验证补充 Bundle；它是可审计的角色入口，不把全局 VFS 候选硬编码进 Blender 插件。
+  种子、已验证补充 Bundle，以及附件根/PathID/Bundle 种子/动作前缀；它是可审计的角色入口，不把全局 VFS 候选硬编码进
+  Blender 插件。工作区会为每个附件生成独立 manifest 闭包和材质化模型。
 - `../blender_addons/endfield_character_workspace/`：最小 Blender 4.4+ 插件。打开工作区的材质化模型后，通过 Sidebar 的
   `Endfield` 面板按 Body/Secondary/Attachment/Effects/Playable 类别和名称筛选并加载单条动画，同时显示 runtime closure、
   Timeline、MC1 cloth/collider 和 LookAtIK 摘要；它复用 RuriRipperImporter 的磁盘快路径和骨架路径匹配门禁，拒绝外部骨架或
-  float-only 片段强行套到主体模型。`../scripts/validate_endfield_workspace_addon.ps1` 提供无头注册回归。
+  float-only 片段强行套到主体模型。Profile 动作前缀命中附件时，`Open Target` 自动打开对应附件 Blend；否则打开主体模型。
+  `../scripts/validate_endfield_workspace_addon.ps1` 提供无头注册回归。
   该验证器也可传入 `-WorkspacePath` 与 `-AnimationName`，实际打开工作区模型并构建一个 Action；成功报告记录 Blender 版本、
   骨架数、Action 数、帧范围和路径匹配状态。
 - `../validation/EndfieldAnimationValidator/` 与 `../scripts/validate_endfield_unity_import.ps1`：用真实 Unity Editor

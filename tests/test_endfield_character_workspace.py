@@ -27,6 +27,9 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
             "assets/model/model.fbx",
             "assets/model/material_properties.json",
             "assets/animations/A_test_42.anim",
+            "assets/attachments/widget/model.blend",
+            "assets/attachments/widget/model.fbx",
+            "assets/attachments/widget/material_properties.json",
         ):
             path = root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -72,6 +75,16 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
                             "directory": "assets/animations",
                             "report": "reports/animation_export.json",
                         },
+                        "attachments": [
+                            {
+                                "id": "widget",
+                                "display_name": "Widget",
+                                "blend": "assets/attachments/widget/model.blend",
+                                "fbx": "assets/attachments/widget/model.fbx",
+                                "material_properties": "assets/attachments/widget/material_properties.json",
+                                "animation_prefixes": ["A_widget_test_"],
+                            }
+                        ],
                     },
                     "bundles": {"runtime_external": {"extracted_count": 4}},
                     "runtime": {
@@ -97,6 +110,8 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
             self.assertEqual(len(result.animations), 1)
             self.assertEqual(result.animations[0].source.name, "A_test_42.anim")
             self.assertEqual(result.animations[0].category, "body")
+            self.assertEqual(result.animations[0].target_id, "body")
+            self.assertEqual(result.attachments[0].id, "widget")
             self.assertEqual(result.material_count, 3)
             self.assertEqual(result.runtime_bundle_count, 4)
             self.assertEqual(result.component_type_counts, (
@@ -109,6 +124,26 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
         self.assertEqual(MODULE.classify_animation("A_fx_yvonne_float"), "effects")
         self.assertEqual(MODULE.classify_animation("P_yvonne_timeline"), "playable")
         self.assertEqual(MODULE.classify_animation("A_actor_yvonne_onlycloth_idle"), "secondary")
+
+    def test_maps_attachment_animation_prefix_to_target(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            workspace = self.make_workspace(root)
+            animation = root / "assets/animations/A_widget_test_idle_43.anim"
+            animation.write_text("test", encoding="utf-8")
+            report_path = root / "reports/animation_export.json"
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            report["exports"].append({
+                "m_Name": "A_widget_test_idle",
+                "m_PathID": 43,
+                "output": "D:/old/A_widget_test_idle_43.anim",
+            })
+            report["exported_clip_count"] = 2
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+            result = MODULE.load_workspace(workspace)
+            widget = next(record for record in result.animations if record.path_id == 43)
+            self.assertEqual(widget.category, "attachment")
+            self.assertEqual(widget.target_id, "widget")
 
     def test_rejects_paths_outside_workspace(self):
         with tempfile.TemporaryDirectory() as temp:

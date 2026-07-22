@@ -3,6 +3,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$BundlePath,
 
+    [string[]]$AdditionalBundlePath,
+
     [Parameter(Mandatory = $true)]
     [string]$OutputPath,
 
@@ -54,6 +56,10 @@ $arguments = @(
     '--report', [System.IO.Path]::GetFullPath($ReportPath),
     '--list-only', $ListOnly.IsPresent.ToString().ToLowerInvariant()
 )
+if ($AdditionalBundlePath) {
+    $additional = @($AdditionalBundlePath | ForEach-Object { (Resolve-Path -LiteralPath $_).Path }) -join ';'
+    $arguments += @('--additional-input', $additional)
+}
 if ($PSBoundParameters.ContainsKey('PathId')) {
     $arguments += @('--path-id', $PathId.ToString([System.Globalization.CultureInfo]::InvariantCulture))
 }

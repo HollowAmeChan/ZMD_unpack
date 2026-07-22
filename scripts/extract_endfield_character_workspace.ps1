@@ -1,0 +1,450 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$ProfilePath,
+    [Parameter(Mandatory = $true)]
+    [string]$OutputPath,
+    [string]$GameRoot = 'E:\Arknights Endfield bilibili\games\Endfield Game',
+    [string]$BlenderPath = 'D:\Blender\blender-5.1.0-windows-x64\blender.exe',
+    [string]$PythonPath,
+    [string]$AnimationName,
+    [switch]$PlanOnly,
+    [switch]$Resume,
+    [switch]$NoBuild,
+    [switch]$SkipRuntimeAudits,
+    [switch]$AuditBlenderCompatibility
+)
+
+$ErrorActionPreference = 'Stop'
+$repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+$profileFile = (Resolve-Path -LiteralPath $ProfilePath).Path
+$profile = Get-Content -LiteralPath $profileFile -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($profile.schema -ne 'endfield-character-profile-v1' -or
+    -not $profile.character_id -or
+    -not $profile.character_token -or
+    -not $profile.model.root_name -or
+    -not $profile.model.bundle_seeds) {
+    throw "Invalid Endfield character profile: $profileFile"
+}
+
+$output = if ([IO.Path]::IsPathRooted($OutputPath)) {
+    [IO.Path]::GetFullPath($OutputPath)
+} else {
+    [IO.Path]::GetFullPath((Join-Path (Get-Location) $OutputPath))
+}
+if (Test-Path -LiteralPath $output) {
+    $existing = Get-ChildItem -LiteralPath $output -Force | Select-Object -First 1
+    if ($existing -and -not $Resume) {
+        throw "OutputPath must be absent or empty unless -Resume is used: $output"
+    }
+}
+
+if ($PlanOnly) {
+    $plannedGame = if ([IO.Path]::IsPathRooted($GameRoot)) {
+        [IO.Path]::GetFullPath($GameRoot)
+    } else {
+        [IO.Path]::GetFullPath((Join-Path (Get-Location) $GameRoot))
+    }
+    $plannedVfs = Join-Path $plannedGame 'Endfield_Data\StreamingAssets\VFS'
+    $plan = [ordered]@{
+        schema = 'endfield-character-extraction-plan-v1'
+        character_id = [string]$profile.character_id
+        display_name = [string]$profile.display_name
+        character_token = [string]$profile.character_token
+        build_id = [string]$profile.build_id
+        game_root = $plannedGame
+        vfs = $plannedVfs
+        profile_source = $profileFile
+        profile_snapshot = 'source/character_profile.json'
+        model = [ordered]@{
+            root_name = [string]$profile.model.root_name
+            path_id = [long]$profile.model.path_id
+            bundle_seeds = @($profile.model.bundle_seeds)
+        }
+        stages = @(
+            'fingerprint-install',
+            'extract-manifest',
+            'scan-character-token',
+            'extract-animation-hierarchy-bundles',
+            'extract-model-manifest-closure',
+            'materialize-model-and-textures',
+            'export-character-animation-clips',
+            'audit-animation-paths',
+            'export-root-motion-and-runtime-reports',
+            'materialize-one-animation-only-when-requested'
+        )
+        batch_action_blends = $false
+        requested_animation = if ($AnimationName) { $AnimationName } else { $null }
+        known_limitations = @($profile.known_limitations)
+    }
+    New-Item -ItemType Directory -Force -Path $output | Out-Null
+    $planPath = Join-Path $output 'extraction_plan.json'
+    [IO.File]::WriteAllText(
+        $planPath,
+        ($plan | ConvertTo-Json -Depth 8),
+        [Text.UTF8Encoding]::new($false)
+    )
+    Write-Host "Planned Endfield character workspace; character=$($profile.character_id) plan=$planPath"
+    return
+}
+
+$game = (Resolve-Path -LiteralPath $GameRoot).Path
+$vfs = Join-Path $game 'Endfield_Data\StreamingAssets\VFS'
+if (-not (Test-Path -LiteralPath $vfs -PathType Container)) {
+    throw "Endfield VFS root not found: $vfs"
+}
+
+foreach ($directory in @(
+    $output,
+    (Join-Path $output 'source\manifest'),
+    (Join-Path $output 'source\bundles\animation_hierarchy'),
+    (Join-Path $output 'source\bundles\model_closure'),
+    (Join-Path $output 'assets\model'),
+    (Join-Path $output 'assets\animations'),
+    (Join-Path $output 'assets\root_motion'),
+    (Join-Path $output 'blender\actions'),
+    (Join-Path $output 'reports'),
+    (Join-Path $output 'work')
+)) {
+    New-Item -ItemType Directory -Force -Path $directory | Out-Null
+}
+$workspaceProfile = Join-Path $output 'source\character_profile.json'
+Copy-Item -LiteralPath $profileFile -Destination $workspaceProfile -Force
+
+if (-not $PythonPath) {
+    $launcher = Get-Command py -ErrorAction SilentlyContinue
+    if ($launcher) {
+        $PythonPath = & $launcher.Source -3 -c 'import sys; print(sys.executable)'
+    }
+}
+if (-not $PythonPath) {
+    $PythonPath = (Get-Command python -ErrorAction SilentlyContinue).Source
+}
+if (-not $PythonPath -or -not (Test-Path -LiteralPath $PythonPath)) {
+    throw 'Python 3 was not found. Pass -PythonPath explicitly.'
+}
+
+function Invoke-PythonTool([string[]]$Arguments, [string]$FailureMessage) {
+    & $PythonPath @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "$FailureMessage (exit code $LASTEXITCODE)"
+    }
+}
+
+function Get-WorkspaceRelative([string]$Path) {
+    if (-not $Path) { return $null }
+    $baseUri = [Uri]::new(($output.TrimEnd('\') + '\'), [UriKind]::Absolute)
+    $targetUri = [Uri]::new([IO.Path]::GetFullPath($Path), [UriKind]::Absolute)
+    return [Uri]::UnescapeDataString($baseUri.MakeRelativeUri($targetUri).ToString()).Replace('\', '/')
+}
+
+$reports = Join-Path $output 'reports'
+$work = Join-Path $output 'work'
+$fingerprintPath = Join-Path $reports 'install_fingerprint.json'
+if (-not ($Resume -and (Test-Path -LiteralPath $fingerprintPath))) {
+    & (Join-Path $PSScriptRoot 'fingerprint_endfield_install.ps1') `
+        -GameRoot $game -OutputPath $fingerprintPath | Out-Host
+}
+$fingerprint = Get-Content -LiteralPath $fingerprintPath -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($profile.build_id -and $fingerprint.build_id -ne $profile.build_id) {
+    throw "Character profile build $($profile.build_id) does not match installed build $($fingerprint.build_id)"
+}
+
+$manifestNames = Join-Path $work 'manifest_names.txt'
+[IO.File]::WriteAllText($manifestNames, "$($profile.manifest_vfs_name)`n", [Text.UTF8Encoding]::new($false))
+$manifestOutput = Join-Path $output 'source\manifest'
+$manifestExtractReport = Join-Path $manifestOutput 'extract_report.json'
+$manifestOutputPath = Join-Path $manifestOutput ([string]$profile.manifest_vfs_name)
+if (-not ($Resume -and (Test-Path -LiteralPath $manifestExtractReport) -and
+    (Test-Path -LiteralPath $manifestOutputPath -PathType Leaf))) {
+    Invoke-PythonTool @(
+        (Join-Path $repoRoot 'scripts\extract_vfs_files.py'),
+        '--vfs', $vfs,
+        '--all-groups',
+        '--names', $manifestNames,
+        '--output', $manifestOutput,
+        '--preserve-paths',
+        '--require-all'
+    ) 'Manifest VFS extraction failed'
+}
+$manifestPath = Get-ChildItem -LiteralPath $manifestOutput -Recurse -File -Filter 'manifest.hgmmap' |
+    Select-Object -First 1 -ExpandProperty FullName
+if (-not $manifestPath) {
+    throw "manifest.hgmmap was not extracted under $manifestOutput"
+}
+
+$hitReport = Join-Path $reports 'character_string_hits.json'
+if (-not ($Resume -and (Test-Path -LiteralPath $hitReport))) {
+    Invoke-PythonTool @(
+        (Join-Path $repoRoot 'scripts\find_vfs_bundle_strings.py'),
+        '--vfs', $vfs,
+        '--group', ([string]$profile.discovery.vfs_group),
+        '--pattern', ([string]$profile.character_token),
+        '--output', $hitReport
+    ) 'Character VFS string scan failed'
+}
+
+$bundleMapReport = Join-Path $reports 'character_bundle_map.json'
+$discoveredBundleList = Join-Path $work 'discovered_animation_bundles.txt'
+if (-not ($Resume -and (Test-Path -LiteralPath $bundleMapReport) -and
+    (Test-Path -LiteralPath $discoveredBundleList))) {
+    Invoke-PythonTool @(
+        (Join-Path $repoRoot 'scripts\map_character_animation_bundles.py'),
+        '--hit-report', $hitReport,
+        '--character', ([string]$profile.character_token),
+        '--output', $bundleMapReport,
+        '--bundle-list', $discoveredBundleList
+    ) 'Character Bundle mapping failed'
+}
+$bundleNames = @(
+    @(Get-Content -LiteralPath $discoveredBundleList -Encoding UTF8)
+    @($profile.discovery.bundle_overrides)
+) | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } |
+    ForEach-Object { [string]$_ } | Sort-Object -Unique
+$animationBundleList = Join-Path $work 'animation_hierarchy_bundles.txt'
+[IO.File]::WriteAllLines($animationBundleList, $bundleNames, [Text.UTF8Encoding]::new($false))
+
+$animationBundles = Join-Path $output 'source\bundles\animation_hierarchy'
+$animationExtractReport = Join-Path $animationBundles 'extract_report.json'
+if (-not ($Resume -and (Test-Path -LiteralPath $animationExtractReport))) {
+    Invoke-PythonTool @(
+        (Join-Path $repoRoot 'scripts\extract_vfs_files.py'),
+        '--vfs', $vfs,
+        '--all-groups',
+        '--names', $animationBundleList,
+        '--output', $animationBundles,
+        '--require-all'
+    ) 'Character animation/hierarchy Bundle extraction failed'
+}
+
+$modelBundles = Join-Path $output 'source\bundles\model_closure'
+$modelExtractReport = Join-Path $modelBundles 'extract_report.json'
+if (-not ($Resume -and (Test-Path -LiteralPath $modelExtractReport))) {
+    $closureArgs = @{
+        VfsPath = $vfs
+        ManifestPath = $manifestPath
+        BundleName = @($profile.model.bundle_seeds)
+        OutputPath = $modelBundles
+        WorkPath = (Join-Path $work 'model_manifest_closure')
+    }
+    if ($NoBuild) { $closureArgs.NoBuild = $true }
+    & (Join-Path $PSScriptRoot 'extract_endfield_manifest_closure.ps1') @closureArgs
+}
+
+$modelOutput = Join-Path $output 'assets\model'
+$modelFlowReport = Join-Path $modelOutput 'materialized_flow_report.json'
+if (-not ($Resume -and (Test-Path -LiteralPath $modelFlowReport))) {
+    $modelArgs = @{
+        BundlePath = $modelBundles
+        OutputPath = $modelOutput
+        RootName = [string]$profile.model.root_name
+        PathId = [long]$profile.model.path_id
+        BlenderPath = $BlenderPath
+    }
+    if ($NoBuild) { $modelArgs.NoBuild = $true }
+    & (Join-Path $PSScriptRoot 'extract_endfield_model_materialized.ps1') @modelArgs
+}
+$modelFlow = Get-Content -LiteralPath $modelFlowReport -Raw -Encoding UTF8 | ConvertFrom-Json
+
+$animationOutput = Join-Path $output 'assets\animations'
+$animationExportReport = Join-Path $reports 'animation_export.json'
+if (-not ($Resume -and (Test-Path -LiteralPath $animationExportReport))) {
+    & (Join-Path $PSScriptRoot 'export_endfield_character.ps1') `
+        -BundlePath $animationBundles `
+        -OutputPath $animationOutput `
+        -CharacterToken ([string]$profile.character_token) `
+        -ReportPath $animationExportReport
+}
+$animationExport = Get-Content -LiteralPath $animationExportReport -Raw -Encoding UTF8 | ConvertFrom-Json
+if ($animationExport.failed_clip_count -ne 0 -or
+    $animationExport.exported_clip_count -ne $animationExport.selected_clip_count) {
+    throw "Character animation export is incomplete. See $animationExportReport"
+}
+
+$pathAuditReport = Join-Path $reports 'animation_path_audit.json'
+if (-not ($Resume -and (Test-Path -LiteralPath $pathAuditReport))) {
+    Invoke-PythonTool @(
+        (Join-Path $repoRoot 'scripts\audit_animation_paths.py'),
+        $animationOutput,
+        '--output', $pathAuditReport
+    ) 'Animation path audit failed'
+}
+
+$rootMotionReport = $null
+$animationGraphReport = $null
+$componentReports = @()
+if (-not $SkipRuntimeAudits) {
+    $rootMotionReport = Join-Path $reports 'root_motion.json'
+    if (-not ($Resume -and (Test-Path -LiteralPath $rootMotionReport))) {
+        & (Join-Path $PSScriptRoot 'audit_endfield_root_motion.ps1') `
+            -BundlePath $animationBundles `
+            -OutputPath (Join-Path $output 'assets\root_motion') `
+            -ReportPath $rootMotionReport `
+            -ClipRegex ([string]$profile.runtime.clip_regex)
+    }
+    $animationGraphReport = Join-Path $reports 'animation_graph.json'
+    if (-not ($Resume -and (Test-Path -LiteralPath $animationGraphReport))) {
+        & (Join-Path $PSScriptRoot 'audit_endfield_animation_graph.ps1') `
+            -BundlePath $animationBundles `
+            -ReportPath $animationGraphReport `
+            -ClipRegex ([string]$profile.runtime.clip_regex)
+    }
+    foreach ($query in @($profile.runtime.component_queries)) {
+        $componentReport = Join-Path $reports ("components_{0}.json" -f $query.id)
+        if (-not ($Resume -and (Test-Path -LiteralPath $componentReport))) {
+            & (Join-Path $PSScriptRoot 'inventory_endfield_components.ps1') `
+                -BundlePath $animationBundles `
+                -ReportPath $componentReport `
+                -HostRegex ([string]$query.host_regex)
+        }
+        $componentReports += $componentReport
+    }
+}
+
+$compatibilityReport = $null
+if ($AuditBlenderCompatibility) {
+    $compatibilityReport = Join-Path $reports 'blender_animation_compatibility.json'
+    if (-not ($Resume -and (Test-Path -LiteralPath $compatibilityReport))) {
+        & (Join-Path $PSScriptRoot 'audit_endfield_blender_animation_compatibility.ps1') `
+            -FbxPath $modelFlow.fbx `
+            -AnimationPath $animationOutput `
+            -AnimationExportReportPath $animationExportReport `
+            -MaterialsReportPath $modelFlow.material_properties `
+            -BlenderPath $BlenderPath `
+            -ReportPath $compatibilityReport
+    }
+}
+
+$selectedAction = $null
+if ($AnimationName) {
+    $matches = @($animationExport.exports | Where-Object { $_.m_Name -eq $AnimationName })
+    if ($matches.Count -ne 1) {
+        throw "AnimationName must match exactly one exported clip; name=$AnimationName matches=$($matches.Count)"
+    }
+    $safeName = [regex]::Replace($AnimationName, '[<>:"/\\|?*\x00-\x1f]', '_').TrimEnd(' ', '.')
+    $actionReport = Join-Path $reports ("blender_action_{0}.json" -f $safeName)
+    $actionBlend = Join-Path $output ("blender\actions\{0}.blend" -f $safeName)
+    & (Join-Path $PSScriptRoot 'validate_endfield_blender_retarget.ps1') `
+        -FbxPath $modelFlow.fbx `
+        -AnimationPath $matches[0].output `
+        -MaterialsReportPath $modelFlow.material_properties `
+        -BlenderPath $BlenderPath `
+        -ReportPath $actionReport `
+        -BlendOutput $actionBlend
+    $selectedAction = [ordered]@{
+        name = $AnimationName
+        source = Get-WorkspaceRelative $matches[0].output
+        blend = Get-WorkspaceRelative $actionBlend
+        report = Get-WorkspaceRelative $actionReport
+    }
+}
+
+$pathAudit = Get-Content -LiteralPath $pathAuditReport -Raw -Encoding UTF8 | ConvertFrom-Json
+$bundleMap = Get-Content -LiteralPath $bundleMapReport -Raw -Encoding UTF8 | ConvertFrom-Json
+$workspace = [ordered]@{
+    schema = 'endfield-character-workspace-v1'
+    version = 1
+    character = [ordered]@{
+        id = [string]$profile.character_id
+        display_name = [string]$profile.display_name
+        token = [string]$profile.character_token
+        build_id = [string]$fingerprint.build_id
+        model_root_name = [string]$profile.model.root_name
+        model_path_id = [long]$profile.model.path_id
+    }
+    source = [ordered]@{
+        game_root = $game
+        profile = Get-WorkspaceRelative $workspaceProfile
+        install_fingerprint = Get-WorkspaceRelative $fingerprintPath
+        manifest = Get-WorkspaceRelative $manifestPath
+    }
+    bundles = [ordered]@{
+        animation_hierarchy = [ordered]@{
+            directory = Get-WorkspaceRelative $animationBundles
+            discovered_count = [int]$bundleMap.selected_bundle_count
+            profile_override_count = @($profile.discovery.bundle_overrides).Count
+            extracted_count = @(Get-ChildItem -LiteralPath $animationBundles -File -Filter '*.ab').Count
+            map_report = Get-WorkspaceRelative $bundleMapReport
+            extraction_report = Get-WorkspaceRelative $animationExtractReport
+        }
+        model_closure = [ordered]@{
+            directory = Get-WorkspaceRelative $modelBundles
+            extracted_count = @(Get-ChildItem -LiteralPath $modelBundles -File -Filter '*.ab').Count
+            extraction_report = Get-WorkspaceRelative $modelExtractReport
+        }
+    }
+    assets = [ordered]@{
+        model = [ordered]@{
+            fbx = Get-WorkspaceRelative $modelFlow.fbx
+            blend = Get-WorkspaceRelative $modelFlow.blend
+            material_properties = Get-WorkspaceRelative $modelFlow.material_properties
+            report = Get-WorkspaceRelative $modelFlowReport
+            material_count = [int]$modelFlow.contracts.material_count
+            texture_count = [int](Get-Content -LiteralPath $modelFlow.export_report -Raw -Encoding UTF8 | ConvertFrom-Json).texture_count
+            base_color_connected = [int]$modelFlow.contracts.base_color_connected
+        }
+        animations = [ordered]@{
+            directory = Get-WorkspaceRelative $animationOutput
+            report = Get-WorkspaceRelative $animationExportReport
+            clip_count = [int]$animationExport.exported_clip_count
+            path_audit = Get-WorkspaceRelative $pathAuditReport
+            unknown_path_file_count = [int]$pathAudit.unknown_path_file_count
+            nonfinite_value_file_count = [int]$pathAudit.nonfinite_value_file_count
+        }
+        root_motion = if ($rootMotionReport) { [ordered]@{
+            directory = Get-WorkspaceRelative (Join-Path $output 'assets\root_motion')
+            report = Get-WorkspaceRelative $rootMotionReport
+        } } else { $null }
+    }
+    runtime = [ordered]@{
+        animation_graph = Get-WorkspaceRelative $animationGraphReport
+        component_reports = @($componentReports | ForEach-Object { Get-WorkspaceRelative $_ })
+    }
+    blender = [ordered]@{
+        compatibility_report = Get-WorkspaceRelative $compatibilityReport
+        materialized_action = $selectedAction
+        action_mode = 'on-demand'
+    }
+    contracts = [ordered]@{
+        profile_build_matches = ($fingerprint.build_id -eq $profile.build_id)
+        animation_export_complete = ($animationExport.failed_clip_count -eq 0 -and
+            $animationExport.exported_clip_count -eq $animationExport.selected_clip_count)
+        animation_paths_resolved = ($pathAudit.unknown_path_file_count -eq 0)
+        animation_values_finite = ($pathAudit.nonfinite_value_file_count -eq 0)
+        model_materialized = [bool]$modelFlow.contracts.reopened_blend
+        missing_texture_file_count = [int]$modelFlow.contracts.missing_texture_file_count
+        batch_action_blends_generated = $false
+    }
+    known_limitations = @($profile.known_limitations)
+}
+$workspacePath = Join-Path $output 'workspace.json'
+$workspaceTemp = "$workspacePath.tmp"
+[IO.File]::WriteAllText(
+    $workspaceTemp,
+    ($workspace | ConvertTo-Json -Depth 12),
+    [Text.UTF8Encoding]::new($false)
+)
+Move-Item -LiteralPath $workspaceTemp -Destination $workspacePath -Force
+
+$manifestLines = @(
+    "# Endfield character workspace: $($profile.display_name)",
+    '',
+    "- Build: ``$($fingerprint.build_id)``",
+    "- Profile: ``$(Get-WorkspaceRelative $profileFile)``",
+    "- Animation/hierarchy bundles: $(@(Get-ChildItem -LiteralPath $animationBundles -File -Filter '*.ab').Count)",
+    "- Model closure bundles: $(@(Get-ChildItem -LiteralPath $modelBundles -File -Filter '*.ab').Count)",
+    "- Model materials/textures: $($modelFlow.contracts.material_count)/$((Get-Content -LiteralPath $modelFlow.export_report -Raw -Encoding UTF8 | ConvertFrom-Json).texture_count)",
+    "- Exported clips: $($animationExport.exported_clip_count)",
+    "- Blender actions: on-demand; no batch ``.blend`` generation",
+    '',
+    '## Known limitations',
+    ''
+)
+$manifestLines += @($profile.known_limitations | ForEach-Object { "- $_" })
+[IO.File]::WriteAllLines(
+    (Join-Path $output 'manifest.md'),
+    $manifestLines,
+    [Text.UTF8Encoding]::new($false)
+)
+
+Write-Host "Created Endfield character workspace; character=$($profile.character_id) clips=$($animationExport.exported_clip_count) workspace=$workspacePath"

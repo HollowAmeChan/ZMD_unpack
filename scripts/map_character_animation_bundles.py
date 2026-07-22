@@ -22,6 +22,21 @@ def load_sample_names(path: Path | None, character: str) -> set[str]:
     }
 
 
+def select_bundle_names(
+    animationish_bundles: set[str],
+    hierarchy_dependency_bundles: set[str],
+    bundles_to_names: dict[str, set[str]],
+    names_to_bundles: dict[str, set[str]],
+    matched_sample: list[str],
+) -> list[str]:
+    return sorted(
+        animationish_bundles
+        | hierarchy_dependency_bundles
+        | set(bundles_to_names)
+        | {bundle for name in matched_sample for bundle in names_to_bundles[name]}
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hit-report", type=Path, required=True)
@@ -90,13 +105,13 @@ def main() -> int:
     discovered_names = set(names_to_bundles)
     matched_sample = sorted(sample_names & discovered_names)
     missing_sample = sorted(sample_names - discovered_names)
-    selected_bundles = sorted(
-        animationish_bundles
-        | hierarchy_dependency_bundles
-        | {bundle for name in matched_sample for bundle in names_to_bundles[name]}
+    selected_bundles = select_bundle_names(
+        animationish_bundles,
+        hierarchy_dependency_bundles,
+        bundles_to_names,
+        names_to_bundles,
+        matched_sample,
     )
-    if not sample_names:
-        selected_bundles = sorted(bundles_to_names)
 
     report = {
         "character": args.character,

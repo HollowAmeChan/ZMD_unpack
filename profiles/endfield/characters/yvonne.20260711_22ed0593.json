@@ -1,0 +1,45 @@
+{
+  "schema": "endfield-character-profile-v1",
+  "character_id": "yvonne",
+  "display_name": "Yvonne",
+  "build_id": "20260711_22ed0593",
+  "character_token": "yvonne",
+  "manifest_vfs_name": "Data/Bundles/Windows/manifest.hgmmap",
+  "discovery": {
+    "vfs_group": "7064D8E2",
+    "bundle_overrides": [
+      "0a90671fd3d54865fb2be358.ab",
+      "0f6b0ddea79602e60be82fe1.ab",
+      "3c787d7249021f56cade7c3f.ab",
+      "3d83d2147f662abd5e8524fd.ab",
+      "71980343774ca922a822ff1c.ab",
+      "85460016494d10243a70694b.ab",
+      "9a9002688f0148ad15e4f9be.ab",
+      "a6d01acead2e0cf756ff7582.ab",
+      "c090bc3c108cba1a13827183.ab",
+      "c7cc22cb5527540b5feb08f8.ab",
+      "e546d9422932f7165679598c.ab"
+    ]
+  },
+  "model": {
+    "root_name": "chr_0017_yvonne_uimodel",
+    "path_id": 9040000568069456470,
+    "bundle_seeds": [
+      "8d09437156f2f65a657ab576.ab"
+    ]
+  },
+  "runtime": {
+    "clip_regex": "(?i)yvonne",
+    "component_queries": [
+      {
+        "id": "character_components",
+        "host_regex": "(?i)(?:chr_0017_yvonne_uimodel|^MC_Yvonne_|Magica Capsule Collider)"
+      }
+    ]
+  },
+  "known_limitations": [
+    "The animation set is the character-token candidate closure for this build, not proof of an absolute game-wide set.",
+    "Root-motion sidecars, Timeline/FinalIK and MC1 component reports remain separate runtime inputs and are not baked into every AnimationClip.",
+    "Only audited BaseMap textures are connected in the Blender preview material; HGRP NPR lighting and outlines are not reproduced."
+  ]
+}

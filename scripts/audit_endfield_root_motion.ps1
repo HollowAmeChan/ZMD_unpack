@@ -18,8 +18,16 @@ $dotnetAppData = Join-Path $repoRoot 'work\dotnet-appdata'
 New-Item -ItemType Directory -Force -Path $dotnetAppData | Out-Null
 $env:APPDATA = $dotnetAppData
 $input = (Resolve-Path -LiteralPath $BundlePath).Path
-$output = [IO.Path]::GetFullPath((Join-Path (Get-Location) $OutputPath))
-$report = [IO.Path]::GetFullPath((Join-Path (Get-Location) $ReportPath))
+$output = if ([IO.Path]::IsPathRooted($OutputPath)) {
+    [IO.Path]::GetFullPath($OutputPath)
+} else {
+    [IO.Path]::GetFullPath((Join-Path (Get-Location) $OutputPath))
+}
+$report = if ([IO.Path]::IsPathRooted($ReportPath)) {
+    [IO.Path]::GetFullPath($ReportPath)
+} else {
+    [IO.Path]::GetFullPath((Join-Path (Get-Location) $ReportPath))
+}
 if (-not (Test-Path -LiteralPath $assets)) {
     dotnet restore $project --configfile $nugetConfig
     if ($LASTEXITCODE -ne 0) { throw "Root motion audit restore failed with exit code $LASTEXITCODE" }

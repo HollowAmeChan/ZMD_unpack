@@ -16,7 +16,11 @@ $dotnetAppData = Join-Path $repoRoot 'work\dotnet-appdata'
 New-Item -ItemType Directory -Force -Path $dotnetAppData | Out-Null
 $env:APPDATA = $dotnetAppData
 $input = (Resolve-Path -LiteralPath $BundlePath).Path
-$report = [IO.Path]::GetFullPath((Join-Path (Get-Location) $ReportPath))
+$report = if ([IO.Path]::IsPathRooted($ReportPath)) {
+    [IO.Path]::GetFullPath($ReportPath)
+} else {
+    [IO.Path]::GetFullPath((Join-Path (Get-Location) $ReportPath))
+}
 if (-not (Test-Path -LiteralPath $assets)) {
     dotnet restore $project --configfile $nugetConfig
     if ($LASTEXITCODE -ne 0) { throw "Component inventory restore failed with exit code $LASTEXITCODE" }

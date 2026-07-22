@@ -18,7 +18,11 @@ $dotnetAppData = Join-Path $repoRoot 'work\dotnet-appdata'
 New-Item -ItemType Directory -Force -Path $dotnetAppData | Out-Null
 $env:APPDATA = $dotnetAppData
 $input = (Resolve-Path -LiteralPath $BundlePath).Path
-$output = [IO.Path]::GetFullPath((Join-Path (Get-Location) $OutputPath))
+$output = if ([IO.Path]::IsPathRooted($OutputPath)) {
+    [IO.Path]::GetFullPath($OutputPath)
+} else {
+    [IO.Path]::GetFullPath((Join-Path (Get-Location) $OutputPath))
+}
 if (-not $ReportPath) {
     $ReportPath = Join-Path $output 'export_report.json'
 }

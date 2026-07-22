@@ -29,6 +29,22 @@ class VfsSelectionTests(unittest.TestCase):
         basenames = {name for name in wanted if "/" not in name}
         self.assertEqual(basenames, {"b.ab"})
 
+    def test_discovers_only_directories_with_matching_blc(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            valid = root / "ABCDEF01"
+            valid.mkdir()
+            (valid / "ABCDEF01.blc").write_bytes(b"index")
+            (root / "ignored").mkdir()
+            self.assertEqual(EXTRACT.discover_group_names(root), ["ABCDEF01"])
+
+    def test_resolves_group_name_case_insensitively_without_changing_real_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            group = root / "MixedCase"
+            group.mkdir()
+            self.assertEqual(EXTRACT.resolve_group_path(root, "mixedcase"), group)
+
     def test_patterns_are_deduplicated_case_insensitively(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "patterns.txt"

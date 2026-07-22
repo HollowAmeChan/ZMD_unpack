@@ -43,6 +43,8 @@
 - `EndfieldRootMotionAudit/` 与 `../scripts/audit_endfield_root_motion.ps1`：把 `RootMotionBufferData` 作为标量 ACL
   逐帧解码，同时保留原始 `.acl`；只有同时满足 28 轨、`m_IndexArray` 连续映射和序列化轨数一致时，才命名为
   Motion/Root/左右脚 humanoid 通道，7/21 轨按 raw-only sidecar 保存。
+- `../validation/EndfieldAnimationValidator/` 与 `../scripts/validate_endfield_unity_import.ps1`：用真实 Unity Editor
+  批处理导入代表性 `.anim`，枚举组件级绑定和全部 key，审计未知路径与非有限值；样本、Library、Packages 和日志不提交。
 - `../scripts/inventory_unity_animations.py`：从已有 Unity 工程或样本目录读取 `.anim` 的 `m_Name`，生成去重、重复名和
   来源路径清单。
 - `../scripts/map_character_animation_bundles.py`：把角色字符串命中报告与旧样本动画名对照，按 UnityFS 共享前缀后的

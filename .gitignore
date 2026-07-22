@@ -26,6 +26,15 @@ captures/
 *.glb
 *.gltf
 
+# Unity 动画导入验证样本由脚本按需复制，禁止提交大型 .anim。
+validation/EndfieldAnimationValidator/Assets/Samples/
+validation/EndfieldAnimationValidator/Assets/Samples.meta
+validation/EndfieldAnimationValidator/validation-report.json
+validation/EndfieldAnimationValidator/unity-validation.log
+validation/EndfieldAnimationValidator/Packages/
+validation/EndfieldAnimationValidator/ProjectSettings/*
+!validation/EndfieldAnimationValidator/ProjectSettings/ProjectVersion.txt
+
 # Unity 生成目录
 [Ll]ibrary/
 [Tt]emp/

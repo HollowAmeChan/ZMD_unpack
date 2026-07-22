@@ -8,7 +8,7 @@ if (!options.TryGetValue("input", out var input) ||
 {
     Console.Error.WriteLine(
         "Usage: EndfieldAnimationGraph --input <bundle-dir> --report <json> " +
-        "[--clip-regex <pattern>]");
+        "[--additional-input <bundle-dir>] [--clip-regex <pattern>]");
     return 2;
 }
 
@@ -16,9 +16,23 @@ var clipPattern = options.GetValueOrDefault("clip-regex", "(?i)yvonne");
 var clipRegex = new Regex(clipPattern, RegexOptions.CultureInvariant);
 input = Path.GetFullPath(input);
 reportPath = Path.GetFullPath(reportPath);
-var files = Directory.Exists(input)
-    ? Directory.GetFiles(input, "*.ab", SearchOption.AllDirectories).OrderBy(path => path).ToArray()
-    : new[] { input };
+var inputs = new[] { input }
+    .Concat(options.TryGetValue("additional-input", out var additionalInput)
+        ? additionalInput.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(Path.GetFullPath)
+        : Array.Empty<string>())
+    .Distinct(StringComparer.OrdinalIgnoreCase)
+    .ToArray();
+var files = inputs
+    .SelectMany(path => Directory.Exists(path)
+        ? Directory.GetFiles(path, "*.ab", SearchOption.AllDirectories)
+        : new[] { path })
+    // A manifest closure includes its seed bundles. Prefer the first input's
+    // copy so the same logical Bundle is not loaded twice from two directories.
+    .GroupBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+    .Select(group => group.First())
+    .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+    .ToArray();
 if (files.Length == 0)
 {
     Console.Error.WriteLine($"No .ab files found under {input}");
@@ -216,9 +230,39 @@ var allReferences = controllerRecords.SelectMany(record => record.AnimationClips
     .Concat(animatorRecords.Select(record => record.Controller))
     .Concat(containerRecords.Select(record => record.Asset))
     .ToArray();
+var unresolvedReferences = allReferences
+    .Where(reference => !reference.Resolved && reference.PathId != 0)
+    .ToArray();
+var unresolvedExternalAssets = unresolvedReferences
+    .GroupBy(reference => reference.ExternalAssetFile ?? "<local-or-invalid-file-id>", StringComparer.OrdinalIgnoreCase)
+    .Select(group => new
+    {
+        external_asset_file = group.Key,
+        reference_count = group.Count(),
+        owner_count = group.Select(reference => reference.Owner.Key).Distinct().Count(),
+    })
+    .OrderByDescending(record => record.reference_count)
+    .ThenBy(record => record.external_asset_file, StringComparer.OrdinalIgnoreCase)
+    .ToArray();
+var characterUnresolvedReferences = unresolvedReferences
+    .Where(reference => clipRegex.IsMatch(reference.Owner.Name ?? string.Empty))
+    .ToArray();
+var characterUnresolvedExternalAssets = characterUnresolvedReferences
+    .GroupBy(reference => reference.ExternalAssetFile ?? "<local-or-invalid-file-id>", StringComparer.OrdinalIgnoreCase)
+    .Select(group => new
+    {
+        external_asset_file = group.Key,
+        reference_count = group.Count(),
+        owner_count = group.Select(reference => reference.Owner.Key).Distinct().Count(),
+    })
+    .OrderByDescending(record => record.reference_count)
+    .ThenBy(record => record.external_asset_file, StringComparer.OrdinalIgnoreCase)
+    .ToArray();
 var report = new
 {
+    schema = "endfield-animation-graph-v3",
     input,
+    inputs,
     clip_regex = clipPattern,
     bundle_file_count = files.Length,
     loaded_asset_file_count = manager.assetsFileList.Count,
@@ -240,7 +284,14 @@ var report = new
     mono_behaviour_reference_closure_depth = behaviourRecords.Count == 0 ? 0 : behaviourRecords.Max(record => record.Depth),
     matching_mono_behaviour_container_entry_count = behaviourContainerRecords.Length,
     inspected_reference_count = allReferences.Length,
-    unresolved_reference_count = allReferences.Count(reference => !reference.Resolved && reference.PathId != 0),
+    unresolved_reference_count = unresolvedReferences.Length,
+    unresolved_external_asset_file_count = unresolvedExternalAssets.Length,
+    unresolved_external_assets = unresolvedExternalAssets,
+    unresolved_references = unresolvedReferences,
+    character_unresolved_reference_count = characterUnresolvedReferences.Length,
+    character_unresolved_external_asset_file_count = characterUnresolvedExternalAssets.Length,
+    character_unresolved_external_assets = characterUnresolvedExternalAssets,
+    character_unresolved_references = characterUnresolvedReferences,
     selected_clips = selectedClipRecords,
     matching_animator_controllers = controllerRecords.Where(record => record.SelectedClipReferenceCount > 0).ToArray(),
     matching_override_controllers = overrideRecords.Where(record => record.MatchesSelection).ToArray(),
@@ -282,20 +333,34 @@ GameObject? FindRoot(GameObject? gameObject)
 
 ReferenceRecord Reference<T>(AnimeStudio.Object owner, PPtr<T> pointer) where T : AnimeStudio.Object
 {
+    string? externalAssetFile = null;
+    string? externalPath = null;
+    if (pointer.m_FileID > 0 && pointer.m_FileID <= owner.assetsFile.m_Externals.Count)
+    {
+        var external = owner.assetsFile.m_Externals[pointer.m_FileID - 1];
+        externalAssetFile = external.fileName;
+        externalPath = external.pathName;
+    }
     if (pointer.TryGet(out var target))
         return new ReferenceRecord(
+            Describe(owner),
             pointer.m_FileID,
             pointer.m_PathID,
             true,
+            externalAssetFile,
+            externalPath,
             ObjectKey(target),
             target.type.ToString(),
             target.Name,
             target.assetsFile.fileName,
             target.assetsFile.originalPath);
     return new ReferenceRecord(
+        Describe(owner),
         pointer.m_FileID,
         pointer.m_PathID,
         pointer.m_PathID == 0,
+        externalAssetFile,
+        externalPath,
         null,
         null,
         null,
@@ -364,7 +429,7 @@ static Dictionary<string, string> ParseOptions(string[] values)
 }
 
 record ObjectRecord(string Key, long PathId, string Type, string? Name, string SourceAssetFile, string SourceBundle);
-record ReferenceRecord(int FileId, long PathId, bool Resolved, string? TargetKey, string? TargetType, string? TargetName, string? TargetAssetFile, string? TargetBundle);
+record ReferenceRecord(ObjectRecord Owner, int FileId, long PathId, bool Resolved, string? ExternalAssetFile, string? ExternalPath, string? TargetKey, string? TargetType, string? TargetName, string? TargetAssetFile, string? TargetBundle);
 record ControllerRecord(ObjectRecord Controller, ReferenceRecord[] AnimationClips, int SelectedClipReferenceCount);
 record OverridePairRecord(ReferenceRecord Original, ReferenceRecord Override);
 record OverrideControllerRecord(ObjectRecord Controller, ReferenceRecord BaseController, OverridePairRecord[] Overrides, bool MatchesSelection);

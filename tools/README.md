@@ -48,13 +48,17 @@
   Bundle 未加载，也能恢复 MC1 cloth/collider 实例。
 - `EndfieldAnimationGraph/` 与 `../scripts/audit_endfield_animation_graph.ps1`：以 `CAB:PathID` 建立 AnimationClip、
   AnimatorController、Animator、AssetBundle 容器和 MonoBehaviour 的跨 Bundle 引用图；从角色 clip 反向遍历
-  AnimationPlayableAsset、Track、Timeline/业务资产直到闭包稳定，并把未解析外部 PPtr 单独计数。
+  AnimationPlayableAsset、Track、Timeline/业务资产直到闭包稳定，并把未解析外部 PPtr 单独计数。v3 报告同时保留全局
+  与角色名称范围内的 unresolved 计数，避免把同一候选集中的场景 Animator 噪声误报成角色缺失。
 - `EndfieldRootMotionAudit/` 与 `../scripts/audit_endfield_root_motion.ps1`：把 `RootMotionBufferData` 作为标量 ACL
   逐帧解码，同时保留原始 `.acl`；用 RootPos/Rot/Scale 索引恢复 generic root 子轨，再用 `m_IndexArray` 连续前缀
   恢复 Motion/Root/左右脚 humanoid 通道。组合维数必须与 ACL/序列化轨数同时一致，否则才退回 raw-only。
 - `EndfieldCabIndex/` 与 `../scripts/index_endfield_cabs.ps1`：把一批 `.ab` 装入同一个 AnimeStudio
   `AssetsManager`，输出每个物理 Bundle 的真实 SerializedFile CAB 名、对象数和外部 CAB 引用；用于把 VFS
   字符串候选从“引用者”与“目标资产承载包”中区分出来。
+- `../scripts/select_endfield_runtime_owner_bundles.py` 与 `../scripts/map_endfield_external_bundle_refs.py`：从基础动画图选择
+  角色范围内 unresolved PPtr 的引用者 Bundle，以它们为 `manifest.hgmmap` 闭包种子；闭包完成后再用真实 CAB 索引核对
+  引用目标，不把明文 CAB 字符串出现位置当成目标 Bundle。
 - `EndfieldShaderProbe/` 与 `../scripts/probe_endfield_shaders.ps1`：按原始 class 48 `ObjectInfo` 重放 Shader，记录
   CAB/PathID、对象 SHA-256、失败相对偏移、异常、Shader 名称和属性数；包装器要求正常 `AssetsManager` 与独立重放
   都能恢复名称/属性。当前 Endfield 补丁只把 GPU 平台二进制尾段失败降级为可审计 `metadata_only`，不冒充完整反编译。
@@ -71,7 +75,8 @@
 - `../scripts/extract_endfield_character_workspace.ps1`：按需角色工作区的正式入口。读取
   `../profiles/endfield/characters/*.json`，从角色 token 发现候选动画/层级 Bundle，用 Profile 固化的模型种子走
   `manifest.hgmmap` 传递闭包，然后在同一个工作区生成材质化模型、角色 `.anim`、RootMotion sidecar、Animator/Timeline
-  引用图和 TypeTree 组件报告。默认只生成一个模型 `.blend`；只有传入 `-AnimationName` 才为该动作生成组合 `.blend`，不把
+  引用图和 TypeTree 组件报告。运行时阶段保存闭包前图、引用者种子、外部 Bundle/CAB 映射和闭包后图；只有角色范围的
+  unresolved 清零才满足工作区契约，全局噪声仍原样保留。默认只生成一个模型 `.blend`；只有传入 `-AnimationName` 才为该动作生成组合 `.blend`，不把
   全角色动作一次性烘焙成海量 Blender 文件。`-PlanOnly` 不要求游戏目录存在，只写 `extraction_plan.json`，不会扫描 VFS
   或创建工作区目录树。
 - `../profiles/endfield/characters/`：版本锁定的角色选择描述。Profile 记录 build ID、VFS group、模型根/PathID、Manifest

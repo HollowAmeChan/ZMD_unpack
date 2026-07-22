@@ -70,7 +70,9 @@ if ($PlanOnly) {
             'materialize-model-and-textures',
             'export-character-animation-clips',
             'audit-animation-paths',
-            'export-root-motion-and-runtime-reports',
+            'export-root-motion-and-base-runtime-graph',
+            'extract-character-runtime-reference-closure',
+            'audit-closed-runtime-graph',
             'materialize-one-animation-only-when-requested'
         )
         batch_action_blends = $false
@@ -99,6 +101,7 @@ foreach ($directory in @(
     (Join-Path $output 'source\manifest'),
     (Join-Path $output 'source\bundles\animation_hierarchy'),
     (Join-Path $output 'source\bundles\model_closure'),
+    (Join-Path $output 'source\bundles\runtime_external_closure'),
     (Join-Path $output 'assets\model'),
     (Join-Path $output 'assets\animations'),
     (Join-Path $output 'assets\root_motion'),
@@ -272,6 +275,11 @@ if (-not ($Resume -and (Test-Path -LiteralPath $pathAuditReport))) {
 
 $rootMotionReport = $null
 $animationGraphReport = $null
+$animationGraphBaseReport = $null
+$runtimeOwnerReport = $null
+$runtimeCabIndexReport = $null
+$externalBundleMapReport = $null
+$runtimeExternal = Join-Path $output 'source\bundles\runtime_external_closure'
 $componentReports = @()
 if (-not $SkipRuntimeAudits) {
     $rootMotionReport = Join-Path $reports 'root_motion.json'
@@ -282,12 +290,94 @@ if (-not $SkipRuntimeAudits) {
             -ReportPath $rootMotionReport `
             -ClipRegex ([string]$profile.runtime.clip_regex)
     }
-    $animationGraphReport = Join-Path $reports 'animation_graph.json'
-    if (-not ($Resume -and (Test-Path -LiteralPath $animationGraphReport))) {
+    $animationGraphBaseReport = Join-Path $reports 'animation_graph_base.json'
+    $reuseBaseGraph = $false
+    if ($Resume -and (Test-Path -LiteralPath $animationGraphBaseReport)) {
+        $existingBaseGraph = Get-Content -LiteralPath $animationGraphBaseReport -Raw -Encoding UTF8 | ConvertFrom-Json
+        $expectedBaseInputs = @([IO.Path]::GetFullPath($animationBundles), [IO.Path]::GetFullPath($modelBundles))
+        $actualBaseInputs = @($existingBaseGraph.inputs | ForEach-Object { [IO.Path]::GetFullPath([string]$_) })
+        $reuseBaseGraph = $existingBaseGraph.schema -eq 'endfield-animation-graph-v3' -and
+            $actualBaseInputs.Count -eq $expectedBaseInputs.Count -and
+            @(Compare-Object $expectedBaseInputs $actualBaseInputs).Count -eq 0
+    }
+    if (-not $reuseBaseGraph) {
         & (Join-Path $PSScriptRoot 'audit_endfield_animation_graph.ps1') `
             -BundlePath $animationBundles `
-            -ReportPath $animationGraphReport `
+            -AdditionalBundlePath $modelBundles `
+            -ReportPath $animationGraphBaseReport `
             -ClipRegex ([string]$profile.runtime.clip_regex)
+    }
+
+    $runtimeOwnerReport = Join-Path $reports 'runtime_external_owners.json'
+    $runtimeOwnerList = Join-Path $work 'runtime_external_owner_bundles.txt'
+    Invoke-PythonTool @(
+        (Join-Path $repoRoot 'scripts\select_endfield_runtime_owner_bundles.py'),
+        '--graph-report', $animationGraphBaseReport,
+        '--output', $runtimeOwnerReport,
+        '--bundle-list', $runtimeOwnerList
+    ) 'Runtime external owner Bundle selection failed'
+    $runtimeOwners = Get-Content -LiteralPath $runtimeOwnerReport -Raw -Encoding UTF8 | ConvertFrom-Json
+    $runtimeExtractReport = Join-Path $runtimeExternal 'extract_report.json'
+    $runtimeCabIndexReport = Join-Path $reports 'runtime_external_cab_index.json'
+    $externalBundleMapReport = Join-Path $reports 'runtime_external_bundle_map.json'
+    $externalBundleList = Join-Path $work 'runtime_external_target_bundles.txt'
+    if ([int]$runtimeOwners.selected_bundle_count -gt 0) {
+        $reuseRuntimeClosure = $Resume -and
+            (Test-Path -LiteralPath $runtimeExtractReport) -and
+            (Test-Path -LiteralPath $runtimeCabIndexReport) -and
+            (Test-Path -LiteralPath $externalBundleMapReport)
+        if (-not $reuseRuntimeClosure) {
+            $runtimeClosureArgs = @{
+                VfsPath = $vfs
+                ManifestPath = $manifestPath
+                BundleName = @(Get-Content -LiteralPath $runtimeOwnerList -Encoding UTF8)
+                OutputPath = $runtimeExternal
+                WorkPath = (Join-Path $work 'runtime_external_manifest_closure')
+            }
+            if ($NoBuild) { $runtimeClosureArgs.NoBuild = $true }
+            & (Join-Path $PSScriptRoot 'extract_endfield_manifest_closure.ps1') @runtimeClosureArgs
+
+            $cabIndexArgs = @{
+                BundlePath = $runtimeExternal
+                ReportPath = $runtimeCabIndexReport
+            }
+            if ($NoBuild) { $cabIndexArgs.NoBuild = $true }
+            & (Join-Path $PSScriptRoot 'index_endfield_cabs.ps1') @cabIndexArgs
+            Invoke-PythonTool @(
+                (Join-Path $repoRoot 'scripts\map_endfield_external_bundle_refs.py'),
+                '--graph-report', $animationGraphBaseReport,
+                '--cab-index', $runtimeCabIndexReport,
+                '--output', $externalBundleMapReport,
+                '--bundle-list', $externalBundleList
+            ) 'Runtime external CAB mapping failed'
+        }
+    }
+
+    $animationGraphReport = Join-Path $reports 'animation_graph.json'
+    $runtimeBundleCount = @(Get-ChildItem -LiteralPath $runtimeExternal -File -Filter '*.ab').Count
+    if ($runtimeBundleCount -eq 0) {
+        Copy-Item -LiteralPath $animationGraphBaseReport -Destination $animationGraphReport -Force
+    } else {
+        $reuseAnimationGraph = $false
+        if ($Resume -and (Test-Path -LiteralPath $animationGraphReport)) {
+            $existingAnimationGraph = Get-Content -LiteralPath $animationGraphReport -Raw -Encoding UTF8 | ConvertFrom-Json
+            $expectedGraphInputs = @(
+                [IO.Path]::GetFullPath($animationBundles),
+                [IO.Path]::GetFullPath($modelBundles),
+                [IO.Path]::GetFullPath($runtimeExternal)
+            )
+            $actualGraphInputs = @($existingAnimationGraph.inputs | ForEach-Object { [IO.Path]::GetFullPath([string]$_) })
+            $reuseAnimationGraph = $existingAnimationGraph.schema -eq 'endfield-animation-graph-v3' -and
+                $actualGraphInputs.Count -eq $expectedGraphInputs.Count -and
+                @(Compare-Object $expectedGraphInputs $actualGraphInputs).Count -eq 0
+        }
+        if (-not $reuseAnimationGraph) {
+            & (Join-Path $PSScriptRoot 'audit_endfield_animation_graph.ps1') `
+                -BundlePath $animationBundles `
+                -AdditionalBundlePath @($modelBundles, $runtimeExternal) `
+                -ReportPath $animationGraphReport `
+                -ClipRegex ([string]$profile.runtime.clip_regex)
+        }
     }
     foreach ($query in @($profile.runtime.component_queries)) {
         $componentReport = Join-Path $reports ("components_{0}.json" -f $query.id)
@@ -341,6 +431,9 @@ if ($AnimationName) {
 
 $pathAudit = Get-Content -LiteralPath $pathAuditReport -Raw -Encoding UTF8 | ConvertFrom-Json
 $bundleMap = Get-Content -LiteralPath $bundleMapReport -Raw -Encoding UTF8 | ConvertFrom-Json
+$animationGraph = if ($animationGraphReport) {
+    Get-Content -LiteralPath $animationGraphReport -Raw -Encoding UTF8 | ConvertFrom-Json
+} else { $null }
 $workspace = [ordered]@{
     schema = 'endfield-character-workspace-v1'
     version = 1
@@ -372,6 +465,20 @@ $workspace = [ordered]@{
             extracted_count = @(Get-ChildItem -LiteralPath $modelBundles -File -Filter '*.ab').Count
             extraction_report = Get-WorkspaceRelative $modelExtractReport
         }
+        runtime_external = if ($animationGraphReport) { [ordered]@{
+            directory = Get-WorkspaceRelative $runtimeExternal
+            extracted_count = @(Get-ChildItem -LiteralPath $runtimeExternal -File -Filter '*.ab').Count
+            owner_report = Get-WorkspaceRelative $runtimeOwnerReport
+            cab_index = if (Test-Path -LiteralPath $runtimeCabIndexReport) {
+                Get-WorkspaceRelative $runtimeCabIndexReport
+            } else { $null }
+            bundle_map = if (Test-Path -LiteralPath $externalBundleMapReport) {
+                Get-WorkspaceRelative $externalBundleMapReport
+            } else { $null }
+            extraction_report = if (Test-Path -LiteralPath (Join-Path $runtimeExternal 'extract_report.json')) {
+                Get-WorkspaceRelative (Join-Path $runtimeExternal 'extract_report.json')
+            } else { $null }
+        } } else { $null }
     }
     assets = [ordered]@{
         model = [ordered]@{
@@ -397,7 +504,12 @@ $workspace = [ordered]@{
         } } else { $null }
     }
     runtime = [ordered]@{
+        animation_graph_base = Get-WorkspaceRelative $animationGraphBaseReport
         animation_graph = Get-WorkspaceRelative $animationGraphReport
+        unresolved_reference_count = if ($animationGraph) { [int]$animationGraph.unresolved_reference_count } else { $null }
+        character_unresolved_reference_count = if ($animationGraph) {
+            [int]$animationGraph.character_unresolved_reference_count
+        } else { $null }
         component_reports = @($componentReports | ForEach-Object { Get-WorkspaceRelative $_ })
     }
     blender = [ordered]@{
@@ -413,6 +525,9 @@ $workspace = [ordered]@{
         animation_values_finite = ($pathAudit.nonfinite_value_file_count -eq 0)
         model_materialized = [bool]$modelFlow.contracts.reopened_blend
         missing_texture_file_count = [int]$modelFlow.contracts.missing_texture_file_count
+        character_runtime_references_resolved = if ($animationGraph) {
+            [int]$animationGraph.character_unresolved_reference_count -eq 0
+        } else { $null }
         batch_action_blends_generated = $false
     }
     known_limitations = @($profile.known_limitations)
@@ -433,8 +548,10 @@ $manifestLines = @(
     "- Profile: ``$(Get-WorkspaceRelative $profileFile)``",
     "- Animation/hierarchy bundles: $(@(Get-ChildItem -LiteralPath $animationBundles -File -Filter '*.ab').Count)",
     "- Model closure bundles: $(@(Get-ChildItem -LiteralPath $modelBundles -File -Filter '*.ab').Count)",
+    "- Runtime external closure bundles: $(@(Get-ChildItem -LiteralPath $runtimeExternal -File -Filter '*.ab').Count)",
     "- Model materials/textures: $($modelFlow.contracts.material_count)/$((Get-Content -LiteralPath $modelFlow.export_report -Raw -Encoding UTF8 | ConvertFrom-Json).texture_count)",
     "- Exported clips: $($animationExport.exported_clip_count)",
+    "- Character-scoped unresolved runtime references: $(if ($animationGraph) { $animationGraph.character_unresolved_reference_count } else { 'not audited' })",
     "- Blender actions: on-demand; no batch ``.blend`` generation",
     '',
     '## Known limitations',

@@ -54,7 +54,7 @@ ANIMATION_CATEGORY_LABELS = {
 
 def classify_animation(name: str) -> str:
     lowered = name.casefold()
-    if lowered.startswith("a_widget_"):
+    if lowered.startswith(("a_widget_", "a_item_widget_")):
         return "attachment"
     if lowered.startswith("a_fx_"):
         return "effects"
@@ -214,7 +214,14 @@ def load_workspace(path: str | Path) -> CharacterWorkspace:
             raise WorkspaceError(f"Animation output escapes its directory: {basename}") from error
         if not source.is_file():
             raise WorkspaceError(f"Animation file is missing: {source}")
-        category = classify_animation(str(name))
+        target_id = next((
+            attachment.id
+            for attachment in attachment_records
+            if any(str(name).startswith(prefix) for prefix in attachment.animation_prefixes)
+        ), "body")
+        category = (
+            "attachment" if target_id != "body" else classify_animation(str(name))
+        )
         if category in {"effects", "effect_asset"}:
             legacy_effect_exports += 1
             continue
@@ -225,11 +232,7 @@ def load_workspace(path: str | Path) -> CharacterWorkspace:
                 source=source,
                 category=category,
                 source_asset_file=str(record.get("source_asset_file") or ""),
-                target_id=next((
-                    attachment.id
-                    for attachment in attachment_records
-                    if any(str(name).startswith(prefix) for prefix in attachment.animation_prefixes)
-                ), "body"),
+                target_id=target_id,
             )
         )
     records.sort(key=lambda item: (item.name.casefold(), item.path_id or 0))

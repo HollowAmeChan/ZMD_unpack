@@ -82,7 +82,10 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
                                 "blend": "assets/attachments/widget/model.blend",
                                 "fbx": "assets/attachments/widget/model.fbx",
                                 "material_properties": "assets/attachments/widget/material_properties.json",
-                                "animation_prefixes": ["A_widget_test_"],
+                                "animation_prefixes": [
+                                    "A_widget_test_",
+                                    "A_item_widget_test_",
+                                ],
                             }
                         ],
                     },
@@ -124,6 +127,7 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
 
     def test_classifies_non_body_animation_targets(self):
         self.assertEqual(MODULE.classify_animation("A_widget_yvonne_idle"), "attachment")
+        self.assertEqual(MODULE.classify_animation("A_item_widget_yvonne_idle"), "attachment")
         self.assertEqual(MODULE.classify_animation("A_fx_yvonne_float"), "effects")
         self.assertEqual(MODULE.classify_animation("P_yvonne_effect"), "effect_asset")
         self.assertEqual(MODULE.classify_animation("A_actor_yvonne_onlycloth_idle"), "secondary")
@@ -174,14 +178,14 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             workspace = self.make_workspace(root)
-            animation = root / "assets/animations/A_widget_test_idle_43.anim"
+            animation = root / "assets/animations/A_item_widget_test_idle_43.anim"
             animation.write_text("test", encoding="utf-8")
             report_path = root / "reports/animation_export.json"
             report = json.loads(report_path.read_text(encoding="utf-8"))
             report["exports"].append({
-                "m_Name": "A_widget_test_idle",
+                "m_Name": "A_item_widget_test_idle",
                 "m_PathID": 43,
-                "output": "D:/old/A_widget_test_idle_43.anim",
+                "output": "D:/old/A_item_widget_test_idle_43.anim",
             })
             report["exported_clip_count"] = 2
             report_path.write_text(json.dumps(report), encoding="utf-8")

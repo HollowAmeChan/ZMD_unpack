@@ -41,8 +41,8 @@
   AnimatorController、Animator、AssetBundle 容器和 MonoBehaviour 的跨 Bundle 引用图；从角色 clip 反向遍历
   AnimationPlayableAsset、Track、Timeline/业务资产直到闭包稳定，并把未解析外部 PPtr 单独计数。
 - `EndfieldRootMotionAudit/` 与 `../scripts/audit_endfield_root_motion.ps1`：把 `RootMotionBufferData` 作为标量 ACL
-  逐帧解码，同时保留原始 `.acl`；只有同时满足 28 轨、`m_IndexArray` 连续映射和序列化轨数一致时，才命名为
-  Motion/Root/左右脚 humanoid 通道，7/21 轨按 raw-only sidecar 保存。
+  逐帧解码，同时保留原始 `.acl`；用 RootPos/Rot/Scale 索引恢复 generic root 子轨，再用 `m_IndexArray` 连续前缀
+  恢复 Motion/Root/左右脚 humanoid 通道。组合维数必须与 ACL/序列化轨数同时一致，否则才退回 raw-only。
 - `../validation/EndfieldAnimationValidator/` 与 `../scripts/validate_endfield_unity_import.ps1`：用真实 Unity Editor
   批处理导入代表性 `.anim`，枚举组件级绑定和全部 key，审计未知路径与非有限值；样本、Library、Packages 和日志不提交。
 - `../validation/BlenderAnimationValidator/validate_endfield_animations.py` 与

@@ -74,16 +74,22 @@ foreach (var clip in clips)
     }
 
     var decoder = new AclFloatDecompressor(data);
-    var indexPrefix = clip.m_MuscleClip?.m_IndexArray?
-        .Take(RootMotionSchema.HumanoidTrackNames.Length)
-        .ToArray() ?? [];
-    var indexPrefixMapped = indexPrefix.Length == RootMotionSchema.HumanoidTrackNames.Length &&
-        indexPrefix.All(index => index >= 0) &&
-        indexPrefix.Select((value, index) => value - index).Distinct().Count() == 1;
+    var mappedAttributePrefix = CountMappedAttributePrefix(clip.m_MuscleClip?.m_IndexArray);
+    var humanoidPrefixCount = Math.Min(mappedAttributePrefix, RootMotionSchema.HumanoidTrackNames.Length);
+    var genericRootTrackNames = BuildGenericRootTrackNames(buffer!);
+    var trackNames = genericRootTrackNames
+        .Concat(RootMotionSchema.HumanoidTrackNames.Take(humanoidPrefixCount))
+        .ToArray();
     var trackCountMatchesSerialized = decoder.NumTracks == buffer!.RootTrackCount;
-    var layout = decoder.NumTracks == RootMotionSchema.HumanoidTrackNames.Length &&
-        indexPrefixMapped && trackCountMatchesSerialized
-        ? "endfield-humanoid-motion-root-feet-v1"
+    var indexPrefixMapped = trackNames.Length == decoder.NumTracks && trackCountMatchesSerialized;
+    var layout = indexPrefixMapped
+        ? (genericRootTrackNames.Length, humanoidPrefixCount) switch
+        {
+            (0, 7) => "endfield-motion-only-v1",
+            (7, 14) => "endfield-generic-root-motion-root-v1",
+            (0, 28) => "endfield-humanoid-motion-root-feet-v1",
+            _ => "endfield-mapped-composite-v1",
+        }
         : "unresolved-raw-track-order";
     var sampleRate = clip.m_SampleRate > 0 ? clip.m_SampleRate : 60.0f;
     var frameCount = decoder.IsValid
@@ -102,9 +108,12 @@ foreach (var clip in clips)
             continue;
         }
         nonFiniteValues += values.Count(value => !float.IsFinite(value));
-        if (values.Length == RootMotionSchema.HumanoidTrackNames.Length)
+        if (indexPrefixMapped)
         {
-            foreach (var start in new[] { 3, 10, 17, 24 })
+            foreach (var start in trackNames
+                .Select((name, index) => (name, index))
+                .Where(item => item.name.EndsWith("Q.x", StringComparison.Ordinal))
+                .Select(item => item.index))
             {
                 var norm = Math.Sqrt(
                     values[start] * values[start] +
@@ -123,7 +132,7 @@ foreach (var clip in clips)
     File.WriteAllBytes(rawPath, data);
     var sidecar = new
     {
-        schema = "endfield-root-motion-sidecar-v1",
+        schema = "endfield-root-motion-sidecar-v2",
         clip = new
         {
             clip.m_Name,
@@ -132,11 +141,9 @@ foreach (var clip in clips)
             source_bundle = clip.assetsFile.originalPath,
         },
         layout,
-        semantic_status = layout.StartsWith("endfield-humanoid", StringComparison.Ordinal)
-            ? "mapped"
-            : "raw-only",
-        track_names = layout.StartsWith("endfield-humanoid", StringComparison.Ordinal)
-            ? RootMotionSchema.HumanoidTrackNames
+        semantic_status = indexPrefixMapped ? "mapped" : "raw-only",
+        track_names = indexPrefixMapped
+            ? trackNames
             : Enumerable.Range(0, checked((int)decoder.NumTracks)).Select(index => $"raw_track_{index}").ToArray(),
         root_indices = new
         {
@@ -147,8 +154,9 @@ foreach (var clip in clips)
         mapping_evidence = new
         {
             index_prefix_mapped = indexPrefixMapped,
-            index_prefix_first = indexPrefix.FirstOrDefault(-1),
-            index_prefix_last = indexPrefix.LastOrDefault(-1),
+            mapped_attribute_prefix_count = mappedAttributePrefix,
+            humanoid_prefix_track_count = humanoidPrefixCount,
+            generic_root_track_count = genericRootTrackNames.Length,
             track_count_matches_serialized = trackCountMatchesSerialized,
         },
         sample_rate = sampleRate,
@@ -195,6 +203,7 @@ var report = new
     nonempty_root_motion_clip_count = nonEmpty.Length,
     empty_root_motion_clip_count = exports.Count - nonEmpty.Length,
     valid_scalar_acl_count = nonEmpty.Count(item => item.DecoderValid),
+    mapped_layout_count = nonEmpty.Count(item => item.Layout != "unresolved-raw-track-order"),
     mapped_humanoid_layout_count = nonEmpty.Count(item => item.Layout == "endfield-humanoid-motion-root-feet-v1"),
     raw_only_layout_count = nonEmpty.Count(item => item.Layout == "unresolved-raw-track-order"),
     mapped_index_prefix_count = nonEmpty.Count(item => item.IndexPrefixMapped),
@@ -214,7 +223,7 @@ var report = new
 Directory.CreateDirectory(Path.GetDirectoryName(reportPath)!);
 File.WriteAllText(reportPath, JsonSerializer.Serialize(report, RootMotionSchema.JsonOptions));
 Console.WriteLine(
-    $"clips={clips.Length} root={nonEmpty.Length} mapped28={report.mapped_humanoid_layout_count} " +
+    $"clips={clips.Length} root={nonEmpty.Length} mapped={report.mapped_layout_count} mapped28={report.mapped_humanoid_layout_count} " +
     $"raw={report.raw_only_layout_count} failures={report.sample_failure_count} " +
     $"nonfinite={report.nonfinite_value_count} report={reportPath}");
 return report.sample_failure_count == 0 && report.nonfinite_value_count == 0 ? 0 : 1;
@@ -224,6 +233,29 @@ static string SanitizeFileName(string value)
     foreach (var invalid in Path.GetInvalidFileNameChars())
         value = value.Replace(invalid, '_');
     return value;
+}
+
+static int CountMappedAttributePrefix(int[]? indices)
+{
+    if (indices is null || indices.Length == 0 || indices[0] < 0)
+        return 0;
+    var first = indices[0];
+    var count = 0;
+    while (count < indices.Length && indices[count] == first + count)
+        count++;
+    return count;
+}
+
+static string[] BuildGenericRootTrackNames(AnimClipAclCompressedBuffer buffer)
+{
+    var names = new List<string>(10);
+    if (buffer.RootPosIndex != ushort.MaxValue)
+        names.AddRange(["GenericRootT.x", "GenericRootT.y", "GenericRootT.z"]);
+    if (buffer.RootRotIndex != ushort.MaxValue)
+        names.AddRange(["GenericRootQ.x", "GenericRootQ.y", "GenericRootQ.z", "GenericRootQ.w"]);
+    if (buffer.RootScaleIndex != ushort.MaxValue)
+        names.AddRange(["GenericRootS.x", "GenericRootS.y", "GenericRootS.z"]);
+    return names.ToArray();
 }
 
 static Dictionary<string, string> ParseOptions(string[] values)

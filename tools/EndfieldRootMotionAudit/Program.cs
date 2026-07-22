@@ -10,12 +10,16 @@ if (!options.TryGetValue("input", out var input) ||
 {
     Console.Error.WriteLine(
         "Usage: EndfieldRootMotionAudit --input <bundle-dir> --output <sidecar-dir> " +
-        "--report <json> [--additional-input <bundle-dir>] [--clip-regex <pattern>]");
+        "--report <json> [--additional-input <bundle-dir>] [--clip-regex <pattern>] [--clip-exclude-regex <pattern>]");
     return 2;
 }
 
 var clipPattern = options.GetValueOrDefault("clip-regex", "(?i)yvonne");
 var clipRegex = new Regex(clipPattern, RegexOptions.CultureInvariant);
+var clipExcludePattern = options.GetValueOrDefault("clip-exclude-regex");
+var clipExcludeRegex = string.IsNullOrWhiteSpace(clipExcludePattern)
+    ? null
+    : new Regex(clipExcludePattern, RegexOptions.CultureInvariant);
 input = Path.GetFullPath(input);
 outputPath = Path.GetFullPath(outputPath);
 reportPath = Path.GetFullPath(reportPath);
@@ -47,10 +51,16 @@ var manager = new AssetsManager
     SkipProcess = false,
 };
 manager.LoadFiles(files);
-var clips = manager.assetsFileList
+var candidateClips = manager.assetsFileList
     .SelectMany(file => file.Objects)
     .OfType<AnimationClip>()
     .Where(clip => clipRegex.IsMatch(clip.m_Name))
+    .ToArray();
+var excludedClips = candidateClips
+    .Where(clip => clipExcludeRegex?.IsMatch(clip.m_Name) == true)
+    .ToArray();
+var clips = candidateClips
+    .Where(clip => clipExcludeRegex?.IsMatch(clip.m_Name) != true)
     .ToArray();
 Directory.CreateDirectory(outputPath);
 
@@ -204,15 +214,33 @@ foreach (var clip in clips)
 }
 
 var nonEmpty = exports.Where(item => item.RootMotionBytes > 0).ToArray();
+var staleOutputs = ReadManagedOutputs(reportPath)
+    .Where(path => IsManagedOutput(path, outputPath))
+    .Except(exports.SelectMany(item => new[] { item.RawOutput, item.SidecarOutput })
+        .OfType<string>(), StringComparer.OrdinalIgnoreCase)
+    .ToArray();
+foreach (var staleOutput in staleOutputs)
+    File.Delete(staleOutput);
+
 var report = new
 {
-    schema = "endfield-root-motion-audit-v2",
+    schema = "endfield-root-motion-audit-v3",
     input,
     inputs,
     output = outputPath,
     clip_regex = clipPattern,
+    clip_exclude_regex = clipExcludePattern,
     bundle_file_count = files.Length,
     loaded_asset_file_count = manager.assetsFileList.Count,
+    candidate_clip_count = candidateClips.Length,
+    excluded_clip_count = excludedClips.Length,
+    excluded_clips = excludedClips.Select(clip => new
+    {
+        clip.m_Name,
+        clip.m_PathID,
+        source_asset_file = clip.assetsFile.fileName,
+        source_bundle = clip.assetsFile.originalPath,
+    }).ToArray(),
     selected_clip_count = clips.Length,
     nonempty_root_motion_clip_count = nonEmpty.Length,
     empty_root_motion_clip_count = exports.Count - nonEmpty.Length,
@@ -224,6 +252,8 @@ var report = new
     serialized_track_mismatch_count = nonEmpty.Count(item => !item.TrackCountMatchesSerialized),
     sample_failure_count = exports.Sum(item => item.SampleFailures),
     nonfinite_value_count = exports.Sum(item => item.NonFiniteValues),
+    removed_stale_output_count = staleOutputs.Length,
+    removed_stale_outputs = staleOutputs,
     root_track_count_histogram = nonEmpty
         .GroupBy(item => item.DecoderTrackCount)
         .OrderBy(group => group.Key)
@@ -237,7 +267,7 @@ var report = new
 Directory.CreateDirectory(Path.GetDirectoryName(reportPath)!);
 File.WriteAllText(reportPath, JsonSerializer.Serialize(report, RootMotionSchema.JsonOptions));
 Console.WriteLine(
-    $"clips={clips.Length} root={nonEmpty.Length} mapped={report.mapped_layout_count} mapped28={report.mapped_humanoid_layout_count} " +
+    $"clips={clips.Length} excluded={excludedClips.Length} root={nonEmpty.Length} mapped={report.mapped_layout_count} mapped28={report.mapped_humanoid_layout_count} " +
     $"raw={report.raw_only_layout_count} failures={report.sample_failure_count} " +
     $"nonfinite={report.nonfinite_value_count} report={reportPath}");
 return report.sample_failure_count == 0 && report.nonfinite_value_count == 0 ? 0 : 1;
@@ -281,6 +311,43 @@ static Dictionary<string, string> ParseOptions(string[] values)
             result[values[index][2..]] = values[index + 1];
     }
     return result;
+}
+
+static IEnumerable<string> ReadManagedOutputs(string reportPath)
+{
+    if (!File.Exists(reportPath))
+        return [];
+    try
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(reportPath));
+        if (!document.RootElement.TryGetProperty("exports", out var exports))
+            return [];
+        var outputs = new List<string>();
+        foreach (var item in exports.EnumerateArray())
+        {
+            foreach (var property in new[] { "raw_output", "sidecar_output" })
+            {
+                if (item.TryGetProperty(property, out var value) &&
+                    !string.IsNullOrWhiteSpace(value.GetString()))
+                    outputs.Add(Path.GetFullPath(value.GetString()!));
+            }
+        }
+        return outputs;
+    }
+    catch (JsonException)
+    {
+        return [];
+    }
+}
+
+static bool IsManagedOutput(string path, string output)
+{
+    var fullPath = Path.GetFullPath(path);
+    var relative = Path.GetRelativePath(output, fullPath);
+    return !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
+        !Path.IsPathRooted(relative) &&
+        (fullPath.EndsWith(".rootmotion.acl", StringComparison.OrdinalIgnoreCase) ||
+            fullPath.EndsWith(".rootmotion.json", StringComparison.OrdinalIgnoreCase));
 }
 
 record FrameRecord(int Frame, float Time, float[] Values);

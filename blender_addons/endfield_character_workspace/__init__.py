@@ -1,7 +1,7 @@
 bl_info = {
     "name": "Endfield Character Workspace",
     "author": "Local research workflow",
-    "version": (0, 2, 0),
+    "version": (0, 3, 0),
     "blender": (4, 4, 0),
     "location": "View3D > Sidebar > Endfield",
     "description": "Open one extracted character and load animations on demand",
@@ -62,8 +62,6 @@ class EndfieldWorkspaceProperties(PropertyGroup):
         ("body", "Body", "Main character body rig"),
         ("secondary", "Secondary", "Cloth, hair, tail, or deco animation"),
         ("attachment", "Attachment", "Separate widget or accessory target"),
-        ("effects", "Effects / Float", "Effect or float-property animation"),
-        ("effect_asset", "Effect Asset", "Effect prefab animation asset"),
     ), default="all")
     selected_animation: EnumProperty(name="Animation", items=_animation_items)
     status: StringProperty(name="Status")
@@ -282,6 +280,10 @@ class ENDFIELD_PT_CharacterWorkspace(Panel):
                 text=(f"Actions: {counts.get('body', 0)} body, {counts.get('secondary', 0)} secondary, "
                       f"{counts.get('attachment', 0)} attachment"),
                 icon="ACTION",
+            )
+            layout.label(
+                text=f"EffectAnimation excluded: {workspace.excluded_effect_clip_count}",
+                icon="HIDE_ON",
             )
         layout.separator()
         layout.prop(state, "animation_category")

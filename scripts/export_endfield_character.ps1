@@ -7,6 +7,7 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$CharacterToken,
     [string[]]$AdditionalBundlePath,
+    [string]$ClipExcludeRegex,
     [string]$ReportPath
 )
 
@@ -41,6 +42,9 @@ $arguments = @(
 if ($AdditionalBundlePath) {
     $additional = @($AdditionalBundlePath | ForEach-Object { (Resolve-Path -LiteralPath $_).Path }) -join ';'
     $arguments += @('--additional-input', $additional)
+}
+if ($ClipExcludeRegex) {
+    $arguments += @('--clip-exclude-regex', $ClipExcludeRegex)
 }
 dotnet run --project $project -c Release --no-restore -- @arguments
 if ($LASTEXITCODE -ne 0) { throw "Character animation export failed with exit code $LASTEXITCODE" }

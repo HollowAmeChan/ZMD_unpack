@@ -8,12 +8,16 @@ if (!options.TryGetValue("input", out var input) ||
 {
     Console.Error.WriteLine(
         "Usage: EndfieldAnimationGraph --input <bundle-dir> --report <json> " +
-        "[--additional-input <bundle-dir>] [--clip-regex <pattern>]");
+        "[--additional-input <bundle-dir>] [--clip-regex <pattern>] [--clip-exclude-regex <pattern>]");
     return 2;
 }
 
 var clipPattern = options.GetValueOrDefault("clip-regex", "(?i)yvonne");
 var clipRegex = new Regex(clipPattern, RegexOptions.CultureInvariant);
+var clipExcludePattern = options.GetValueOrDefault("clip-exclude-regex");
+var clipExcludeRegex = string.IsNullOrWhiteSpace(clipExcludePattern)
+    ? null
+    : new Regex(clipExcludePattern, RegexOptions.CultureInvariant);
 input = Path.GetFullPath(input);
 reportPath = Path.GetFullPath(reportPath);
 var inputs = new[] { input }
@@ -48,7 +52,13 @@ var manager = new AssetsManager
 manager.LoadFiles(files);
 var objects = manager.assetsFileList.SelectMany(file => file.Objects).ToArray();
 var clips = objects.OfType<AnimationClip>().ToArray();
-var selectedClips = clips.Where(clip => clipRegex.IsMatch(clip.m_Name)).ToArray();
+var candidateClips = clips.Where(clip => clipRegex.IsMatch(clip.m_Name)).ToArray();
+var excludedClips = candidateClips
+    .Where(clip => clipExcludeRegex?.IsMatch(clip.m_Name) == true)
+    .ToArray();
+var selectedClips = candidateClips
+    .Where(clip => clipExcludeRegex?.IsMatch(clip.m_Name) != true)
+    .ToArray();
 var selectedClipKeys = selectedClips.Select(ObjectKey).ToHashSet();
 
 var controllerRecords = objects.OfType<AnimatorController>().Select(controller =>
@@ -245,7 +255,8 @@ var unresolvedExternalAssets = unresolvedReferences
     .ThenBy(record => record.external_asset_file, StringComparer.OrdinalIgnoreCase)
     .ToArray();
 var characterUnresolvedReferences = unresolvedReferences
-    .Where(reference => clipRegex.IsMatch(reference.Owner.Name ?? string.Empty))
+    .Where(reference => clipRegex.IsMatch(reference.Owner.Name ?? string.Empty) &&
+        clipExcludeRegex?.IsMatch(reference.Owner.Name ?? string.Empty) != true)
     .ToArray();
 var characterUnresolvedExternalAssets = characterUnresolvedReferences
     .GroupBy(reference => reference.ExternalAssetFile ?? "<local-or-invalid-file-id>", StringComparer.OrdinalIgnoreCase)
@@ -260,13 +271,17 @@ var characterUnresolvedExternalAssets = characterUnresolvedReferences
     .ToArray();
 var report = new
 {
-    schema = "endfield-animation-graph-v3",
+    schema = "endfield-animation-graph-v4",
     input,
     inputs,
     clip_regex = clipPattern,
+    clip_exclude_regex = clipExcludePattern,
     bundle_file_count = files.Length,
     loaded_asset_file_count = manager.assetsFileList.Count,
     all_clip_count = clips.Length,
+    candidate_clip_count = candidateClips.Length,
+    excluded_clip_count = excludedClips.Length,
+    excluded_clips = excludedClips.Select(Describe).ToArray(),
     selected_clip_count = selectedClips.Length,
     animator_controller_count = controllerRecords.Length,
     matching_animator_controller_count = matchedControllerKeys.Count,
@@ -307,7 +322,7 @@ File.WriteAllText(reportPath, JsonSerializer.Serialize(report, new JsonSerialize
     PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
 }));
 Console.WriteLine(
-    $"bundles={files.Length} clips={clips.Length} selected={selectedClips.Length} " +
+    $"bundles={files.Length} clips={clips.Length} selected={selectedClips.Length} excluded={excludedClips.Length} " +
     $"controllers={matchedControllerKeys.Count} animators={animatorRecords.Count(record => record.MatchesSelection)} " +
     $"unresolved={allReferences.Count(reference => !reference.Resolved && reference.PathId != 0)} report={reportPath}");
 return 0;

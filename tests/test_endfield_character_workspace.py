@@ -114,6 +114,7 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
             self.assertEqual(result.attachments[0].id, "widget")
             self.assertEqual(result.material_count, 3)
             self.assertEqual(result.runtime_bundle_count, 4)
+            self.assertEqual(result.excluded_effect_clip_count, 0)
             self.assertEqual(result.component_type_counts, (
                 ("MagicaBoneCloth", 2),
                 ("RootMotion.FinalIK.LookAtIK", 1),
@@ -124,6 +125,27 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
         self.assertEqual(MODULE.classify_animation("A_fx_yvonne_float"), "effects")
         self.assertEqual(MODULE.classify_animation("P_yvonne_effect"), "effect_asset")
         self.assertEqual(MODULE.classify_animation("A_actor_yvonne_onlycloth_idle"), "secondary")
+
+    def test_legacy_effect_exports_are_hidden_from_character_actions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            workspace = self.make_workspace(root)
+            effect = root / "assets/animations/A_fx_test_43.anim"
+            effect.write_text("test", encoding="utf-8")
+            report_path = root / "reports/animation_export.json"
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            report["exports"].append({
+                "m_Name": "A_fx_test",
+                "m_PathID": 43,
+                "output": "D:/old/A_fx_test_43.anim",
+            })
+            report["exported_clip_count"] = 2
+            report_path.write_text(json.dumps(report), encoding="utf-8")
+
+            result = MODULE.load_workspace(workspace)
+
+            self.assertEqual([record.name for record in result.animations], ["A_test"])
+            self.assertEqual(result.excluded_effect_clip_count, 1)
 
     def test_maps_attachment_animation_prefix_to_target(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -209,6 +231,14 @@ class EndfieldCharacterWorkspaceTests(unittest.TestCase):
             self.assertEqual(plan["schema"], "endfield-character-extraction-plan-v1")
             self.assertEqual(plan["profile_source"], str(profile.resolve()))
             self.assertFalse(plan["batch_action_blends"])
+            self.assertEqual(
+                plan["animation_selection"]["exclude_regex"],
+                "(?i)^(?:A_fx_|P_)",
+            )
+            self.assertEqual(
+                plan["animation_selection"]["effect_animation_policy"],
+                "audit-and-exclude-from-character-actions",
+            )
 
 
 if __name__ == "__main__":

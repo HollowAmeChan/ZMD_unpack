@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$ReportPath,
     [string[]]$AdditionalBundlePath,
-    [string]$ClipRegex = '(?i)yvonne'
+    [string]$ClipRegex = '(?i)yvonne',
+    [string]$ClipExcludeRegex
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,6 +32,9 @@ $arguments = @('--input', $input, '--report', $report, '--clip-regex', $ClipRege
 if ($AdditionalBundlePath) {
     $additional = @($AdditionalBundlePath | ForEach-Object { (Resolve-Path -LiteralPath $_).Path }) -join ';'
     $arguments += @('--additional-input', $additional)
+}
+if ($ClipExcludeRegex) {
+    $arguments += @('--clip-exclude-regex', $ClipExcludeRegex)
 }
 dotnet run --project $project -c Release --no-restore -- @arguments
 if ($LASTEXITCODE -ne 0) { throw "Animation graph audit failed with exit code $LASTEXITCODE" }

@@ -7,13 +7,17 @@ if (!options.TryGetValue("input", out var input) ||
     !options.TryGetValue("output", out var output) ||
     !options.TryGetValue("name-contains", out var nameContains))
 {
-    Console.Error.WriteLine("Usage: EndfieldAnimationExporter --input <bundle-dir> --output <dir> --name-contains <token> [--additional-input <bundle-dir>] [--report <json>]");
+    Console.Error.WriteLine("Usage: EndfieldAnimationExporter --input <bundle-dir> --output <dir> --name-contains <token> [--clip-exclude-regex <pattern>] [--additional-input <bundle-dir>] [--report <json>]");
     return 2;
 }
 
 input = Path.GetFullPath(input);
 output = Path.GetFullPath(output);
 var reportPath = Path.GetFullPath(options.GetValueOrDefault("report", Path.Combine(output, "export_report.json")));
+var clipExcludePattern = options.GetValueOrDefault("clip-exclude-regex");
+var clipExcludeRegex = string.IsNullOrWhiteSpace(clipExcludePattern)
+    ? null
+    : new Regex(clipExcludePattern, RegexOptions.CultureInvariant);
 var inputs = new[] { input }
     .Concat(options.TryGetValue("additional-input", out var additionalInput)
         ? additionalInput.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -45,8 +49,14 @@ manager.LoadFiles(files);
 Directory.CreateDirectory(output);
 
 var allClips = manager.assetsFileList.SelectMany(file => file.Objects).OfType<AnimationClip>().ToArray();
-var clips = allClips
+var candidateClips = allClips
     .Where(clip => clip.m_Name.Contains(nameContains, StringComparison.OrdinalIgnoreCase))
+    .ToArray();
+var excludedClips = candidateClips
+    .Where(clip => clipExcludeRegex?.IsMatch(clip.m_Name) == true)
+    .ToArray();
+var clips = candidateClips
+    .Where(clip => clipExcludeRegex?.IsMatch(clip.m_Name) != true)
     .ToArray();
 var exports = new List<object>();
 var failures = new List<object>();
@@ -86,25 +96,46 @@ foreach (var clip in clips)
     }
 }
 
+var staleExports = failures.Count == 0
+    ? ReadManagedOutputs(reportPath, "output")
+        .Where(path => IsManagedOutput(path, output, ".anim"))
+        .Except(exports.Select(GetOutput).OfType<string>(), StringComparer.OrdinalIgnoreCase)
+        .ToArray()
+    : [];
+foreach (var staleExport in staleExports)
+    File.Delete(staleExport);
+
 var report = new
 {
-    schema = "endfield-animation-export-v2",
+    schema = "endfield-animation-export-v3",
     input,
     inputs,
     output,
     name_contains = nameContains,
+    clip_exclude_regex = clipExcludePattern,
     bundle_file_count = files.Length,
     loaded_asset_file_count = manager.assetsFileList.Count,
     all_clip_count = allClips.Length,
+    candidate_clip_count = candidateClips.Length,
+    excluded_clip_count = excludedClips.Length,
+    excluded_clips = excludedClips.Select(clip => new
+    {
+        clip.m_Name,
+        clip.m_PathID,
+        source_asset_file = clip.assetsFile.fileName,
+        source_bundle = clip.assetsFile.originalPath,
+    }).ToArray(),
     selected_clip_count = clips.Length,
     exported_clip_count = exports.Count,
     failed_clip_count = failures.Count,
+    removed_stale_export_count = staleExports.Length,
+    removed_stale_exports = staleExports,
     exports,
     failures,
 };
 Directory.CreateDirectory(Path.GetDirectoryName(reportPath)!);
 File.WriteAllText(reportPath, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
-Console.WriteLine($"bundles={files.Length} selected={clips.Length} exported={exports.Count} failed={failures.Count} report={reportPath}");
+Console.WriteLine($"bundles={files.Length} selected={clips.Length} excluded={excludedClips.Length} exported={exports.Count} failed={failures.Count} stale={staleExports.Length} report={reportPath}");
 return exports.Count == 0 ? 1 : 0;
 
 static Dictionary<string, string> ParseOptions(string[] values)
@@ -124,4 +155,38 @@ static string SafeName(string value)
     foreach (var character in Path.GetInvalidFileNameChars())
         value = value.Replace(character, '_');
     return string.IsNullOrWhiteSpace(value) ? "unnamed" : value;
+}
+
+static string? GetOutput(object value) =>
+    value.GetType().GetProperty("output")?.GetValue(value) as string;
+
+static IEnumerable<string> ReadManagedOutputs(string reportPath, string property)
+{
+    if (!File.Exists(reportPath))
+        return [];
+    try
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(reportPath));
+        if (!document.RootElement.TryGetProperty("exports", out var exports))
+            return [];
+        return exports.EnumerateArray()
+            .Where(item => item.TryGetProperty(property, out _))
+            .Select(item => item.GetProperty(property).GetString())
+            .Where(value => !string.IsNullOrWhiteSpace(value))
+            .Select(value => Path.GetFullPath(value!))
+            .ToArray();
+    }
+    catch (JsonException)
+    {
+        return [];
+    }
+}
+
+static bool IsManagedOutput(string path, string output, string extension)
+{
+    var fullPath = Path.GetFullPath(path);
+    var relative = Path.GetRelativePath(output, fullPath);
+    return !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
+        !Path.IsPathRooted(relative) &&
+        string.Equals(Path.GetExtension(fullPath), extension, StringComparison.OrdinalIgnoreCase);
 }

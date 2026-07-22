@@ -74,6 +74,7 @@ class CharacterWorkspace:
     component_count: int
     component_type_counts: tuple[tuple[str, int], ...]
     animation_category_counts: tuple[tuple[str, int], ...]
+    excluded_effect_clip_count: int
 
 
 def _inside(root: Path, value: str, label: str, *, file=True) -> Path:
@@ -111,7 +112,7 @@ def load_workspace(path: str | Path) -> CharacterWorkspace:
     animations = assets.get("animations") or {}
     attachment_documents = assets.get("attachments") or []
     bundles = document.get("bundles") or {}
-    runtime_external = bundles.get("runtime_external") or {}
+    runtime_external = bundles.get("runtime_character") or bundles.get("runtime_external") or {}
     runtime = document.get("runtime") or {}
     model_blend = _inside(root, model.get("blend"), "model Blend")
     model_fbx = _inside(root, model.get("fbx"), "model FBX")
@@ -156,6 +157,7 @@ def load_workspace(path: str | Path) -> CharacterWorkspace:
 
     records = []
     seen = set()
+    legacy_effect_exports = 0
     for record in exports:
         output = record.get("output")
         name = record.get("m_Name")
@@ -173,12 +175,16 @@ def load_workspace(path: str | Path) -> CharacterWorkspace:
             raise WorkspaceError(f"Animation output escapes its directory: {basename}") from error
         if not source.is_file():
             raise WorkspaceError(f"Animation file is missing: {source}")
+        category = classify_animation(str(name))
+        if category in {"effects", "effect_asset"}:
+            legacy_effect_exports += 1
+            continue
         records.append(
             AnimationRecord(
                 name=str(name),
                 path_id=record.get("m_PathID"),
                 source=source,
-                category=classify_animation(str(name)),
+                category=category,
                 source_asset_file=str(record.get("source_asset_file") or ""),
                 target_id=next((
                     attachment.id
@@ -218,6 +224,9 @@ def load_workspace(path: str | Path) -> CharacterWorkspace:
         component_count=int(runtime.get("component_count", 0)),
         component_type_counts=component_type_counts,
         animation_category_counts=tuple(category_counts.items()),
+        excluded_effect_clip_count=(
+            int(report.get("excluded_clip_count", 0)) + legacy_effect_exports
+        ),
     )
 
 

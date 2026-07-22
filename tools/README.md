@@ -80,6 +80,11 @@
   Output + Principled + 可选 Base Texture。Normal/PBR/Emission/SDF/NPR/VFX 均不做近似实现，其他贴图只保留在
   导出目录和 JSON 审计中。v2 报告仍把 HGRP Shader 名称、metadata-only 标志、尾段失败偏移和对象大小写入
   Blender 材质自定义属性；包装器要求节点类型只有 `OUTPUT_MATERIAL`、`BSDF_PRINCIPLED`、`TEX_IMAGE`。
+- `../scripts/audit_blender_material_project.py` 与 `../scripts/audit_gooblender_reference.ps1`：用匹配的 Goo Engine
+  runtime 只读审计参考 `.blend`，逐个导出 packed image 原始字节/SHA-256，并记录图片节点到目标 socket 的直接链接。
+  同时通过本机 HoGLTF adapters 输出 Object Scene IR、重点材质 root-only Material Node IR 和 Compositor IR；Object
+  Scene IR 只记录 Geometry Nodes modifier 与 mesh attribute 的存在，明确不导出或迁移参考工程的描边、方向输入和运行时
+  hack。包装器以 UTF-8 复读全部 IR，强制校验 schema、重点材质名称和 `geometry_nodes_exported=false`。
 - `../scripts/inventory_unity_animations.py`：从已有 Unity 工程或样本目录读取 `.anim` 的 `m_Name`，生成去重、重复名和
   来源路径清单。
 - `../scripts/map_character_animation_bundles.py`：把角色字符串命中报告与旧样本动画名对照，按 UnityFS 共享前缀后的

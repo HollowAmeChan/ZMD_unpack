@@ -1,0 +1,394 @@
+using AnimeStudio;
+using System.Text.Json;
+
+var options = ParseOptions(args);
+var jsonOptions = new JsonSerializerOptions { WriteIndented = true };
+if (!options.TryGetValue("input", out var input) ||
+    !options.TryGetValue("output", out var output) ||
+    !options.TryGetValue("root-name", out var rootName))
+{
+    Console.Error.WriteLine(
+        "Usage: EndfieldModelExporter --input <bundle-dir> --output <dir> " +
+        "--root-name <exact-name> [--path-id <id>] [--report <json>] [--list-only true]");
+    return 2;
+}
+
+input = Path.GetFullPath(input);
+output = Path.GetFullPath(output);
+var reportPath = Path.GetFullPath(options.GetValueOrDefault("report", Path.Combine(output, "model_export_report.json")));
+var listOnly = ParseBool(options.GetValueOrDefault("list-only", "false"), "list-only");
+long? selectedPathId = options.TryGetValue("path-id", out var pathIdText)
+    ? long.Parse(pathIdText, System.Globalization.CultureInfo.InvariantCulture)
+    : null;
+var files = Directory.Exists(input)
+    ? Directory.GetFiles(input, "*.ab", SearchOption.AllDirectories).OrderBy(path => path).ToArray()
+    : new[] { input };
+if (files.Length == 0)
+{
+    Console.Error.WriteLine($"No .ab files found under {input}");
+    return 2;
+}
+
+var manager = new AssetsManager
+{
+    Game = GameManager.GetGame(GameType.ArknightsEndfield),
+    Silent = true,
+    SkipProcess = false,
+};
+manager.LoadFiles(files);
+
+var objects = manager.assetsFileList.SelectMany(file => file.Objects).ToArray();
+var roots = objects.OfType<GameObject>()
+    .Where(gameObject => string.Equals(gameObject.m_Name, rootName, StringComparison.OrdinalIgnoreCase))
+    .Where(gameObject => selectedPathId is null || gameObject.m_PathID == selectedPathId)
+    .OrderBy(gameObject => gameObject.assetsFile.originalPath, StringComparer.OrdinalIgnoreCase)
+    .ThenBy(gameObject => gameObject.m_PathID)
+    .ToArray();
+
+var probes = new List<CandidateProbe>();
+foreach (var root in roots)
+{
+    string? optimizedHierarchyError = null;
+    try
+    {
+        var converter = new ModelConverter(root, CreateConverterOptions(manager.Game));
+        probes.Add(new CandidateProbe(root, converter, "animator-aware", null));
+        continue;
+    }
+    catch (Exception error)
+    {
+        optimizedHierarchyError = error.ToString();
+    }
+
+    try
+    {
+        var converter = new ModelConverter(
+            root.m_Name,
+            new List<GameObject> { root },
+            CreateConverterOptions(manager.Game));
+        probes.Add(new CandidateProbe(root, converter, "direct-hierarchy-fallback", optimizedHierarchyError));
+    }
+    catch (Exception fallbackError)
+    {
+        probes.Add(new CandidateProbe(
+            root,
+            null,
+            "failed",
+            $"Animator-aware conversion:\n{optimizedHierarchyError}\n\nDirect hierarchy fallback:\n{fallbackError}"));
+    }
+}
+
+var viable = probes
+    .Where(probe => probe.Converter is not null && probe.Converter.MeshList.Count > 0)
+    .OrderByDescending(probe => probe.VertexCount)
+    .ThenByDescending(probe => probe.Converter!.MeshList.Count)
+    .ThenBy(probe => probe.Root.assetsFile.originalPath, StringComparer.OrdinalIgnoreCase)
+    .ThenBy(probe => probe.Root.m_PathID)
+    .ToArray();
+var selected = viable.FirstOrDefault();
+string? fbxPath = null;
+string? materialReportPath = null;
+string[] texturePaths = [];
+string? exportError = null;
+
+if (!listOnly && selected is not null)
+{
+    Directory.CreateDirectory(output);
+    var safeRootName = SafeName(selected.Root.m_Name);
+    fbxPath = Path.Combine(output, $"{safeRootName}_{selected.Root.m_PathID}.fbx");
+    try
+    {
+        ModelExporter.ExportFbx(fbxPath, selected.Converter!, new Fbx.ExportOptions
+        {
+            eulerFilter = false,
+            filterPrecision = 0.25f,
+            exportAllNodes = true,
+            exportSkins = true,
+            exportAnimations = false,
+            exportBlendShape = true,
+            castToBone = false,
+            boneSize = 10,
+            scaleFactor = 1.0f,
+            fbxVersion = 3,
+            fbxFormat = 0,
+        });
+
+        texturePaths = selected.Converter!.TextureList
+            .Select(texture => Path.Combine(output, TextureFileName(texture.Name)))
+            .Where(File.Exists)
+            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        materialReportPath = Path.Combine(output, "materials.json");
+        File.WriteAllText(materialReportPath, JsonSerializer.Serialize(
+            selected.Converter.MaterialList.Select(material => new
+            {
+                material.Name,
+                textures = material.Textures?.Select(texture => new
+                {
+                    texture.Name,
+                    texture.Dest,
+                    offset = new { texture.Offset.X, texture.Offset.Y },
+                    scale = new { texture.Scale.X, texture.Scale.Y },
+                }).ToArray() ?? [],
+            }),
+            jsonOptions));
+    }
+    catch (Exception error)
+    {
+        exportError = error.ToString();
+    }
+}
+
+var report = new
+{
+    schema = "endfield-model-export-v1",
+    input,
+    output,
+    root_name = rootName,
+    requested_path_id = selectedPathId,
+    list_only = listOnly,
+    bundle_file_count = files.Length,
+    loaded_asset_file_count = manager.assetsFileList.Count,
+    object_count = objects.Length,
+    matching_root_count = roots.Length,
+    viable_root_count = viable.Length,
+    selected = selected is null ? null : DescribeProbe(selected),
+    unresolved_external_file_count = selected is null ? 0 : CollectUnresolvedExternalFiles(selected.Root).Length,
+    unresolved_external_files = selected is null ? [] : CollectUnresolvedExternalFiles(selected.Root),
+    candidates = probes.Select(DescribeProbe).ToArray(),
+    fbx = fbxPath,
+    fbx_bytes = fbxPath is not null && File.Exists(fbxPath) ? new FileInfo(fbxPath).Length : 0,
+    material_report = materialReportPath,
+    texture_count = texturePaths.Length,
+    textures = texturePaths.Select(path => new { path, bytes = new FileInfo(path).Length }).ToArray(),
+    export_error = exportError,
+};
+Directory.CreateDirectory(Path.GetDirectoryName(reportPath)!);
+File.WriteAllText(reportPath, JsonSerializer.Serialize(report, jsonOptions));
+
+Console.WriteLine(
+    $"bundles={files.Length} matching_roots={roots.Length} viable_roots={viable.Length} " +
+    $"meshes={selected?.Converter?.MeshList.Count ?? 0} vertices={selected?.VertexCount ?? 0} " +
+    $"textures={texturePaths.Length} fbx={fbxPath ?? "none"} report={reportPath}");
+if (exportError is not null)
+{
+    Console.Error.WriteLine(exportError);
+    return 1;
+}
+return selected is null ? 1 : 0;
+
+static ModelConverter.Options CreateConverterOptions(Game game) => new()
+{
+    imageFormat = ImageFormat.Png,
+    game = game,
+    collectAnimations = false,
+    exportMaterials = true,
+    materials = new HashSet<Material>(),
+    uvs = new Dictionary<string, (bool, int)>
+    {
+        ["UV0"] = (true, 0),
+        ["UV1"] = (true, 1),
+        ["UV2"] = (false, 0),
+        ["UV3"] = (false, 0),
+        ["UV4"] = (false, 0),
+        ["UV5"] = (false, 0),
+        ["UV6"] = (false, 0),
+        ["UV7"] = (false, 0),
+    },
+    texs = new Dictionary<string, int>(),
+};
+
+static object DescribeProbe(CandidateProbe probe) => new
+{
+    path_id = probe.Root.m_PathID,
+    source_asset_file = probe.Root.assetsFile.fileName,
+    source_bundle = probe.Root.assetsFile.originalPath,
+    strategy = probe.Strategy,
+    animator_has_transform_hierarchy = probe.Root.m_Animator?.m_HasTransformHierarchy,
+    avatar = probe.Root.m_Animator is null
+        ? null
+        : DescribeReference(probe.Root.m_Animator.m_Avatar, probe.Root.m_Animator.assetsFile),
+    mesh_count = probe.Converter?.MeshList.Count ?? 0,
+    vertex_count = probe.VertexCount,
+    face_count = probe.Converter?.MeshList.Sum(mesh =>
+        mesh.SubmeshList?.Sum(submesh => submesh.FaceList?.Count ?? 0) ?? 0) ?? 0,
+    bone_binding_count = probe.Converter?.MeshList.Sum(mesh => mesh.BoneList?.Count ?? 0) ?? 0,
+    frame_count = probe.Converter is null ? 0 : CountFrames(probe.Converter.RootFrame),
+    material_count = probe.Converter?.MaterialList.Count ?? 0,
+    texture_count = probe.Converter?.TextureList.Count ?? 0,
+    morph_count = probe.Converter?.MorphList.Count ?? 0,
+    morph_channel_count = probe.Converter?.MorphList.Sum(morph => morph.Channels?.Count ?? 0) ?? 0,
+    meshes = probe.Converter?.MeshList.Select(mesh => new
+    {
+        mesh.Path,
+        vertices = mesh.VertexList?.Count ?? 0,
+        submeshes = mesh.SubmeshList?.Count ?? 0,
+        faces = mesh.SubmeshList?.Sum(submesh => submesh.FaceList?.Count ?? 0) ?? 0,
+        bones = mesh.BoneList?.Count ?? 0,
+    }).ToArray() ?? [],
+    textures = probe.Converter?.TextureList.Select(texture => new
+    {
+        texture.Name,
+        bytes = texture.Data?.Length ?? 0,
+    }).ToArray() ?? [],
+    renderers = DescribeRenderers(probe.Root),
+    error = probe.Error,
+};
+
+static object[] DescribeRenderers(GameObject root)
+{
+    var result = new List<object>();
+    Visit(root.m_Transform, root.m_Name);
+    return result.ToArray();
+
+    void Visit(Transform transform, string path)
+    {
+        if (transform.m_GameObject.TryGet(out var gameObject))
+        {
+            if (gameObject.m_SkinnedMeshRenderer is not null)
+            {
+                var renderer = gameObject.m_SkinnedMeshRenderer;
+                result.Add(new
+                {
+                    path,
+                    type = nameof(SkinnedMeshRenderer),
+                    source_asset_file = renderer.assetsFile.fileName,
+                    source_bundle = renderer.assetsFile.originalPath,
+                    mesh = DescribeReference(renderer.m_Mesh, renderer.assetsFile),
+                    materials = renderer.m_Materials.Select(pointer =>
+                        DescribeReference(pointer, renderer.assetsFile)).ToArray(),
+                    bone_pointer_count = renderer.m_Bones.Count,
+                    resolved_bone_count = renderer.m_Bones.Count(pointer => pointer.TryGet(out _)),
+                    blend_shape_weight_count = renderer.m_BlendShapeWeights?.Length ?? 0,
+                });
+            }
+            else if (gameObject.m_MeshRenderer is not null)
+            {
+                var renderer = gameObject.m_MeshRenderer;
+                result.Add(new
+                {
+                    path,
+                    type = nameof(MeshRenderer),
+                    source_asset_file = renderer.assetsFile.fileName,
+                    source_bundle = renderer.assetsFile.originalPath,
+                    mesh = gameObject.m_MeshFilter is null
+                        ? null
+                        : DescribeReference(gameObject.m_MeshFilter.m_Mesh, gameObject.m_MeshFilter.assetsFile),
+                    materials = renderer.m_Materials.Select(pointer =>
+                        DescribeReference(pointer, renderer.assetsFile)).ToArray(),
+                    bone_pointer_count = 0,
+                    resolved_bone_count = 0,
+                    blend_shape_weight_count = 0,
+                });
+            }
+        }
+
+        foreach (var childPointer in transform.m_Children)
+        {
+            if (!childPointer.TryGet(out var child) || !child.m_GameObject.TryGet(out var childObject))
+                continue;
+            Visit(child, path + "/" + childObject.m_Name);
+        }
+    }
+}
+
+static string[] CollectUnresolvedExternalFiles(GameObject root)
+{
+    var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    if (root.m_Animator is not null)
+        Add(root.m_Animator.m_Avatar, root.m_Animator.assetsFile);
+    Visit(root.m_Transform);
+    return result.OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray();
+
+    void Visit(Transform transform)
+    {
+        if (transform.m_GameObject.TryGet(out var gameObject))
+        {
+            if (gameObject.m_SkinnedMeshRenderer is not null)
+            {
+                var renderer = gameObject.m_SkinnedMeshRenderer;
+                Add(renderer.m_Mesh, renderer.assetsFile);
+                foreach (var material in renderer.m_Materials) Add(material, renderer.assetsFile);
+            }
+            else if (gameObject.m_MeshRenderer is not null)
+            {
+                var renderer = gameObject.m_MeshRenderer;
+                if (gameObject.m_MeshFilter is not null)
+                    Add(gameObject.m_MeshFilter.m_Mesh, gameObject.m_MeshFilter.assetsFile);
+                foreach (var material in renderer.m_Materials) Add(material, renderer.assetsFile);
+            }
+        }
+        foreach (var childPointer in transform.m_Children)
+            if (childPointer.TryGet(out var child)) Visit(child);
+    }
+
+    void Add<T>(PPtr<T> pointer, SerializedFile owner) where T : AnimeStudio.Object
+    {
+        if (pointer.TryGet(out _) || pointer.m_FileID <= 0 || pointer.m_FileID > owner.m_Externals.Count)
+            return;
+        result.Add(owner.m_Externals[pointer.m_FileID - 1].fileName);
+    }
+}
+
+static object DescribeReference<T>(PPtr<T> pointer, SerializedFile owner) where T : AnimeStudio.Object
+{
+    pointer.TryGet(out var target);
+    string? externalFile = null;
+    if (pointer.m_FileID > 0 && pointer.m_FileID - 1 < owner.m_Externals.Count)
+        externalFile = owner.m_Externals[pointer.m_FileID - 1].fileName;
+    return new
+    {
+        file_id = pointer.m_FileID,
+        path_id = pointer.m_PathID,
+        external_file = externalFile,
+        resolved = target is not null,
+        target_type = target?.GetType().Name,
+        target_name = target?.Name,
+        target_asset_file = target?.assetsFile.fileName,
+        target_bundle = target?.assetsFile.originalPath,
+    };
+}
+
+static int CountFrames(ImportedFrame frame)
+{
+    var count = 1;
+    for (var index = 0; index < frame.Count; index++)
+        count += CountFrames(frame[index]);
+    return count;
+}
+
+static Dictionary<string, string> ParseOptions(string[] values)
+{
+    var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    for (var index = 0; index + 1 < values.Length; index += 2)
+    {
+        if (!values[index].StartsWith("--", StringComparison.Ordinal))
+            throw new ArgumentException($"Expected an option at argument {index + 1}: {values[index]}");
+        result[values[index][2..]] = values[index + 1];
+    }
+    return result;
+}
+
+static bool ParseBool(string value, string optionName) =>
+    bool.TryParse(value, out var result)
+        ? result
+        : throw new ArgumentException($"--{optionName} must be true or false, got: {value}");
+
+static string SafeName(string value)
+{
+    foreach (var character in Path.GetInvalidFileNameChars())
+        value = value.Replace(character, '_');
+    return string.IsNullOrWhiteSpace(value) ? "unnamed" : value;
+}
+
+static string TextureFileName(string textureName)
+{
+    var safeRaw = SafeName(Path.GetFileNameWithoutExtension(textureName));
+    if (safeRaw.Length > 100) safeRaw = safeRaw[..100];
+    return safeRaw + ".png";
+}
+
+sealed record CandidateProbe(GameObject Root, ModelConverter? Converter, string Strategy, string? Error)
+{
+    public int VertexCount => Converter?.MeshList.Sum(mesh => mesh.VertexList?.Count ?? 0) ?? 0;
+}
